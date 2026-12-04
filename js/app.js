@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY, EMAIL_BORDO } from './config.js';
 import * as R from './rotinas.js';
+import * as T from './tempo.js';
+import * as SV from './servicos.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -8,6 +10,7 @@ const $nav = document.getElementById('nav');
 const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert: [], cols: [], meta: {}, forms: [], calAberto: false, mesEscala: null };
 
 // ---------- utilidades ----------
+queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
 const LOGO_APP = 'icons/logo_chief_mate.png';
@@ -77,7 +80,8 @@ function escalaLista() {
 // ---------- navegação ----------
 const NAV = [
   ['inicio', 'Início', '<path d="M3 10.5 12 3l9 7.5V21H3z"/>'],
-  ['escala', 'Escala', '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>'],
+  ['tempo', 'Tempo', '<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 11 3.5 3.5 0 0 1 18 18z"/>'],
+  ['servicos', 'Serviços', '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>'],
   ['formularios', 'Formulários', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
   ['certificados', 'Certificados', '<circle cx="12" cy="9" r="5"/><path d="m8.5 13-1.5 8 5-3 5 3-1.5-8"/>'],
   ['mais', 'Mais', '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>'],
@@ -95,9 +99,9 @@ async function rotear() {
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
   const r = rota || 'inicio';
-  desenharNav(r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
+  const telas = { inicio: telaInicio, tempo: telaTempo, servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -169,7 +173,7 @@ function ocorrenciasRelevantes() {
   // na folga, mostra também o 1º rancho do próximo embarque
   const prox = lista.find(e => e.inicio > atual.inicio);
   if (prox) occ = occ.concat(R.ocorrencias(prox).filter(o => o.id === 'rancho1'));
-  occ.forEach(o => o.feito = S.feitos.has(o.chave));
+  R.aplicarFeitos(occ, S.feitos);
   return { atual, occ };
 }
 async function marcar(o, el) {
@@ -188,6 +192,7 @@ function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
   const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
   const extra = [o.codigo, o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
+  if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
   const link = o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
@@ -222,7 +227,7 @@ async function telaInicio() {
     <div style="flex:1"><div class="t1">Chief Mate Routine</div><div class="t2">${esc(S.cfg.embarcacao?.nome || 'Stim Star Brasil')} · Turma ${esc(S.cfg.embarcacao?.turma || 'B')}</div></div>
     <button class="calbtn" id="cal"><span class="m">${R.MESES[h.getMonth()].slice(0, 3).toUpperCase()}</span><span class="dd">${String(h.getDate()).padStart(2, '0')}</span>${pend.length ? `<span class="badge">${pend.length}</span>` : ''}</button>
   </div>
-  <div class="count"><div class="n">${faltam}</div><div style="flex:1"><div class="l1">${atual.aBordo ? 'dias para o desembarque' : 'dias para o embarque'}</div>
+  <div class="count" onclick="location.hash='escala'" style="cursor:pointer"><div class="n">${faltam}</div><div style="flex:1"><div class="l1">${atual.aBordo ? 'dias para o desembarque' : 'dias para o embarque'}</div>
     <div class="l2">${atual.aBordo ? `${R.SEMANA[atual.fim.getDay()]} ${R.br(atual.fim, false)} · dia ${dia} de ${total} a bordo` : `${R.SEMANA[atual.inicio.getDay()]} ${R.br(atual.inicio, false)} · viagem na véspera`}</div>
     ${atual.aBordo ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></div>
   </header>
@@ -240,11 +245,29 @@ async function telaInicio() {
     ${daSexta.map(o => linhaRotina(o, h)).join('')}
   </div>` : ''}
 
+  <a class="card item" id="serv-hoje" href="#servicos" style="text-decoration:none;color:inherit;margin-top:14px"><span style="font-size:22px">🛠️</span><div class="tx"><div class="a">Serviços de hoje</div><div class="b" id="serv-hoje-b">carregando…</div></div><span class="link">Abrir ›</span></a>
+
   <div class="sec"><h2>Próximos</h2><a class="link" href="#rotinas">Ver todas</a></div>
   <div class="card">${proximos.length ? proximos.map(o => linhaRotina(o, h)).join('') : '<div class="vazio">Nada nos próximos dias.</div>'}</div>
   <div style="height:16px"></div></div>`;
   document.getElementById('cal').onclick = () => { S.calAberto = !S.calAberto; document.getElementById('pend').classList.toggle('hidden'); };
   ligarChecks(occ);
+  SV.resumoHoje(R).then(r => { const el = document.getElementById('serv-hoje-b'); if (el) el.textContent = r.total ? `${r.feitos} de ${r.total} concluído(s)${r.andamento ? ' · ' + r.andamento + ' em andamento' : ''}` : 'Nada programado · toque para adicionar'; }).catch(() => { });
+}
+
+// ---------- Tempo e maré ----------
+function telaTempo() {
+  const h = R.hoje(), agora = new Date();
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Tempo e maré</div><div class="t2">${R.SEMANA[h.getDay()]} ${R.br(h)} · atualizado a cada hora</div></header>
+  <div class="sec"><h2>Tempo agora</h2><span>Open-Meteo</span></div>
+  <div class="card" id="tempo"><div class="vazio">Carregando previsão…</div></div>
+  <div class="sec"><h2>Maré hoje</h2><span>modelo · não usar p/ navegação</span></div>
+  <div class="card" id="mare"><div class="vazio">Carregando maré…</div></div>
+  <div style="height:16px"></div></div>`;
+  T.buscarTempo().then(l => { const el = document.getElementById('tempo'); if (el) el.innerHTML = T.htmlTempo(l); })
+    .catch(() => { const el = document.getElementById('tempo'); if (el) el.innerHTML = '<div class="vazio">Sem conexão para a previsão.</div>'; });
+  T.buscarMare(R.iso(h)).then(l => { const el = document.getElementById('mare'); if (el) el.innerHTML = T.htmlMare(l, agora.getHours() + agora.getMinutes() / 60) + '<div class="muted" style="padding:0 14px 12px">Para manobra, use a tábua oficial da Marinha (DHN).</div>'; })
+    .catch(() => { const el = document.getElementById('mare'); if (el) el.innerHTML = '<div class="vazio">Sem conexão para a maré.</div>'; });
 }
 
 function telaRotinas() {
@@ -252,10 +275,21 @@ function telaRotinas() {
   const h = R.hoje();
   if (!atual) return;
   const grupos = {};
-  for (const o of occ) { const g = o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
+  for (const o of occ) { const g = o.mensal ? 'Mensal BRAM · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Rotinas do embarque</div><div class="t2">${R.br(atual.inicio)} a ${R.br(atual.fim)}</div></header>
-  ${Object.entries(grupos).map(([g, os]) => `<div class="cap">${esc(g.toUpperCase())}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`).join('')}<div style="height:16px"></div></div>`;
+  ${Object.entries(grupos).map(([g, os]) => {
+    const [nome, mes] = g.split('|');
+    const turmaA = mes && S.feitos.has('turmaA-bram@' + mes);
+    const btn = mes ? `<button class="link" style="font-size:11px;padding:0" data-turmaa="${mes}">${turmaA ? 'Desfazer Turma A' : 'Este mês é da Turma A'}</button>` : '';
+    return `<div class="cap" style="display:flex;justify-content:space-between;align-items:center"><span>${esc(nome.toUpperCase())}</span>${btn}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`;
+  }).join('')}<div style="height:16px"></div></div>`;
   ligarChecks(occ);
+  $app.querySelectorAll('[data-turmaa]').forEach(b => b.onclick = async () => {
+    const mes = b.dataset.turmaa, k = 'turmaA-bram@' + mes;
+    if (S.feitos.has(k)) { await sb.from('rotinas_feitas').delete().eq('rotina_id', 'turmaA-bram').eq('data_ref', mes); S.feitos.delete(k); }
+    else { const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: 'turmaA-bram', data_ref: mes }); if (error) return toast(error.message); S.feitos.add(k); }
+    const y = window.scrollY; telaRotinas(); window.scrollTo(0, y);
+  });
 }
 
 // ---------- Escala ----------
@@ -304,34 +338,69 @@ async function baixarZip(lista, nome) {
   const blob = await zip.generateAsync({ type: 'blob' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
 }
+function opcoes(lista, sel) { return lista.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.cargo)} ${esc(t.nome)}</option>`).join(''); }
+function painelAjuste(s, sem) {
+  const T = S.tripForm || [];
+  const bordo = T.filter(t => t.a_bordo);
+  const porCargo = c => T.filter(t => t.cargo === c);
+  const mncNome = (S.cfg.mnc_rotacao || [])[sem - 1] || '';
+  const mncSel = (porCargo('MNC').find(t => mncNome && t.nome.split(' ')[0] === mncNome.split(' ')[0]) || {}).id;
+  const taas = porCargo('TAA');
+  const taaPad = nome => (taas.find(t => t.nome.toLowerCase().startsWith(nome)) || {}).id;
+  const k = R.iso(s);
+  const sel = (nome, lista, v) => `<label>${nome}</label><select data-k="${k}" data-c="${nome}">${opcoes(lista, v)}</select>`;
+  return `<details class="ajuste" style="border-top:1px solid var(--line)"><summary style="padding:12px 14px;font-size:13px;font-weight:600;color:var(--red2);cursor:pointer">Ajustar nomes ou data e gerar de novo</summary>
+    <div class="form" data-painel="${k}" data-sem="${sem}">
+      <label>Data no documento</label><input type="date" name="data" value="${k}">
+      <label>Formulários</label>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:14px">${['4425', '6302', '1791', '2085'].map(c => `<label style="color:var(--txt);font-weight:500"><input type="checkbox" name="cod" value="${c}" checked style="width:auto;height:auto"> ${c}</label>`).join('')}</div>
+      <label>Comandante (1791)</label><select name="cmt_id">${opcoes(porCargo('CMT'), (bordo.find(t => t.cargo === 'CMT') || {}).id)}</select>
+      <label>MNC da semana (1791)</label><select name="mnc_id">${opcoes(porCargo('MNC'), mncSel)}</select>
+      <label>TAA do refeitório (4425)</label><select name="taa_refeitorio_id">${opcoes(taas, taaPad('alu'))}</select>
+      <label>TAA dos camarotes, banheiros e hospital (4425)</label><select name="taa_camarotes_id">${opcoes(taas, taaPad('joal'))}</select>
+      <label>Manipuladores (2085)</label>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:14px">${T.filter(t => ['CZA', 'TAA'].includes(t.cargo)).map(t => `<label style="color:var(--txt);font-weight:500"><input type="checkbox" name="man" value="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''} style="width:auto;height:auto"> ${esc(t.cargo)} ${esc(t.nome)}</label>`).join('')}</div>
+      <button class="btn red" data-gerar="${k}">Gerar com estes dados</button>
+    </div></details>`;
+}
 async function telaFormularios() {
+  if (!S.tripForm) { const { data } = await sb.from('tripulantes').select('id,nome,cargo,a_bordo').order('ordem'); S.tripForm = data || []; }
   const lista = escalaLista();
   const atual = R.embarqueAtual(lista);
   if (!atual) return;
   await carregarForms(atual);
   const sextas = R.sextasDoEmbarque(atual);
   const h = R.hoje();
+  if (!S.semForm) { const i = sextas.findIndex(s => s >= h); S.semForm = i < 0 ? sextas.length : i + 1; }
+  S.semForm = Math.min(S.semForm, sextas.length);
+  const abas = `<div class="seg">${sextas.map((s, i) => `<button class="${S.semForm === i + 1 ? 'on' : ''}" data-sem-aba="${i + 1}">Semana ${i + 1}</button>`).join('')}</div>`;
   const blocos = sextas.map((s, i) => {
+    if (S.semForm !== i + 1) return '';
     const fs = S.forms.filter(f => f.data_ref === R.iso(s));
     const prontos = fs.filter(f => f.status === 'pronto' && f.arquivo);
     const pedido = fs.some(f => f.status === 'pedido' || f.status === 'gerando');
-    return `<div class="sec"><h2>Sexta ${R.br(s, false)}</h2><span>Semana ${i + 1} de ${sextas.length}</span></div>
+    return `<div class="sec"><h2>Semana ${i + 1}</h2><span>sexta ${R.br(s)}</span></div>
     <div class="card">
       ${prontos.length ? `<div class="item" style="background:#EEF3F9"><div class="tx"><div class="a">${prontos.length} PDF(s) prontos</div><div class="b">datados ${R.br(s)}</div></div><button class="btn sm" data-zip="${R.iso(s)}">Baixar todos (.zip)</button></div>` : ''}
       ${prontos.map(f => `<div class="item"><span class="dot" style="background:var(--green)"></span><div class="tx"><div class="a">${esc(f.titulo || NOMES_FORM[f.codigo] || f.codigo)}</div><div class="b">${esc(f.codigo)} · ${esc(f.arquivo.split('/').pop())}</div></div><button class="link" data-pdf="${esc(f.arquivo)}">Ver</button></div>`).join('')}
       ${fs.filter(f => f.status === 'erro').map(f => `<div class="item"><span class="dot" style="background:var(--red2)"></span><div class="tx"><div class="a">Erro ao gerar ${esc(f.codigo)}</div><div class="b">${esc(f.erro || '')}</div></div></div>`).join('')}
       ${pedido ? '<div class="vazio">⏳ Gerando… costuma levar de 5 a 20 minutos.</div>' : ''}
       ${!prontos.length && !pedido ? `<div class="vazio">${s > h ? 'Serão gerados automaticamente na sexta de manhã.' : 'Ainda não gerados.'}</div>` : ''}
-      <div class="item"><div class="tx"><div class="b">Gerar de novo com outra data</div></div><input type="date" value="${R.iso(s)}" data-dt="${R.iso(s)}" style="height:36px;border:1px solid #D5DAE0;border-radius:9px;padding:0 6px"><button class="btn sm ghost" data-gerar="${R.iso(s)}" data-sem="${i + 1}">Gerar</button></div>
+      ${painelAjuste(s, i + 1)}
     </div>`;
   }).join('');
-  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Formulários semanais</div><div class="t2">Embarque ${R.br(atual.inicio, false)} a ${R.br(atual.fim, false)} · 4425, 6302, 1791 e 2085</div></header>${blocos}<div style="height:16px"></div></div>`;
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Formulários semanais</div><div class="t2">Embarque ${R.br(atual.inicio, false)} a ${R.br(atual.fim, false)} · 4425, 6302, 1791 e 2085</div></header>${abas}${blocos}<div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-sem-aba]').forEach(b => b.onclick = () => { S.semForm = +b.dataset.semAba; telaFormularios(); });
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); w.location = await urlAssinada(b.dataset.pdf); });
   $app.querySelectorAll('[data-zip]').forEach(b => b.onclick = () => baixarZip(S.forms.filter(f => f.data_ref === b.dataset.zip && f.status === 'pronto' && f.arquivo), `Formularios ${R.br(R.d(b.dataset.zip)).replace(/\//g, '.')}.zip`));
   $app.querySelectorAll('[data-gerar]').forEach(b => b.onclick = async () => {
     const sexta = b.dataset.gerar;
-    const dataDoc = $app.querySelector(`[data-dt="${sexta}"]`).value || sexta;
-    const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: sexta, semana: +b.dataset.sem, status: 'pedido', pedido: { data_documento: dataDoc } });
+    const p = $app.querySelector(`[data-painel="${sexta}"]`);
+    const v = n => p.querySelector(`[name="${n}"]`)?.value || null;
+    const codigos = [...p.querySelectorAll('[name="cod"]:checked')].map(x => x.value);
+    if (!codigos.length) return toast('Escolha ao menos um formulário');
+    const pedido = { data_documento: v('data') || sexta, codigos, ajustes: { cmt_id: v('cmt_id'), mnc_id: v('mnc_id'), taa_refeitorio_id: v('taa_refeitorio_id'), taa_camarotes_id: v('taa_camarotes_id'), manipuladores: [...p.querySelectorAll('[name="man"]:checked')].map(x => x.value) } };
+    const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: sexta, semana: +p.dataset.sem, status: 'pedido', pedido });
     if (error) return toast(error.message);
     toast('Pedido enviado. Os PDFs aparecem aqui em alguns minutos.'); telaFormularios();
   });
@@ -406,6 +475,16 @@ async function telaVencendo() {
   };
 }
 
+async function servicosIndicados() {
+  // Vencimentos da embarcação (planilha de resumo geral) e da planilha de segurança e salvatagem
+  const h = R.hoje();
+  const { data } = await sb.from('itens_seguranca').select('*').lte('validade', R.iso(R.addDias(h, 90))).order('validade');
+  return (data || []).map(i => {
+    const dt = R.d(i.validade);
+    return { titulo: `${i.item}${i.local ? ' (' + i.local + ')' : ''}`, origem: (i.origem === 'embarcacao' ? 'Certificado da embarcação' : 'Segurança e salvatagem') + (i.tipo ? ' · ' + i.tipo : ''), validade: dt, dias: R.difDias(h, dt), executor: 'Terceirizada' };
+  });
+}
+
 // ---------- Tripulantes ----------
 async function telaTripulantes() {
   await carregarCert();
@@ -422,10 +501,10 @@ function telaMais() {
   const T = (ic, nm, href, tag = '', cls = '') => `<a class="tile ${href ? '' : 'soon'}" ${href ? `href="${href}"` : ''} data-soon="${href ? '' : nm}">${tag ? `<span class="tag ${cls}">${tag}</span>` : ''}<span class="ic">${ic}</span><span class="nm">${nm}</span></a>`;
   const g = (t, items) => `<div class="cap">${t}</div><div class="grid4">${items.join('')}</div>`;
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
-  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Caderno e passagem'), T('🛒', 'Lista de compras'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
+  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Caderno e passagem'), T('🛒', 'Lista de compras'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
   ${g('NAVIO', [T('📜', 'Certificados do barco'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões Unisea')])}
-  ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('📍', 'Distância até terra'), T('🌊', 'Maré')])}
+  ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
   <div style="height:16px"></div></div>`;

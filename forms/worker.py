@@ -77,14 +77,15 @@ def trabalhos(hoje):
     """Lista de (sexta, data_doc, id_pedido)."""
     jobs = []
     for p in get('formularios', 'select=id,data_ref,pedido&status=eq.pedido&codigo=eq.semana&order=id'):
-        dd = (p.get('pedido') or {}).get('data_documento')
-        jobs.append((dt.date.fromisoformat(p['data_ref']), dt.date.fromisoformat(dd) if dd else None, p['id']))
+        ped = p.get('pedido') or {}
+        dd = ped.get('data_documento')
+        jobs.append((dt.date.fromisoformat(p['data_ref']), dt.date.fromisoformat(dd) if dd else None, p['id'], ped))
     atual, _ = embarque_atual(hoje)
     agora = dt.datetime.now(TZ)
     if atual and hoje.weekday() == 4 and atual[0] <= hoje <= atual[1] and agora.hour >= 5:
         ja = get('formularios', f'select=id&data_ref=eq.{hoje.isoformat()}&limit=1')
         if not ja and not any(j[0] == hoje for j in jobs):
-            jobs.append((hoje, None, None))
+            jobs.append((hoje, None, None, {}))
     return jobs
 
 
@@ -95,7 +96,7 @@ def main():
         out = os.environ.get('GITHUB_OUTPUT')
         if out:
             open(out, 'a').write(f"need={'true' if jobs else 'false'}\n")
-        print('trabalhos:', [(str(a), str(b), c) for a, b, c in jobs])
+        print('trabalhos:', [(str(j[0]), str(j[1]), j[2]) for j in jobs])
         return
     if not jobs:
         print('nada a fazer')
@@ -110,7 +111,7 @@ def main():
             baixar('assinaturas', a['caminho'], os.path.join(pasta, a['caminho']))
         except Exception as e:
             print('assinatura não baixou', a['caminho'], e)
-    for sexta, data_doc, pid in jobs:
+    for sexta, data_doc, pid, ped in jobs:
         atual, cfg = embarque_atual(sexta)
         if not atual:
             print('sexta fora de embarque', sexta)
@@ -121,9 +122,11 @@ def main():
             patch('formularios', f'id=eq.{pid}', {'status': 'gerando'})
         sx = sextas(*atual)
         saida = tempfile.mkdtemp()
-        feitos, erros = gerar(sexta, atual[0], sx, tripulantes, assinaturas, pasta, cfg.get('mnc_rotacao', []), saida, data_doc)
+        feitos, erros = gerar(sexta, atual[0], sx, tripulantes, assinaturas, pasta, cfg.get('mnc_rotacao', []), saida, data_doc,
+                              codigos=ped.get('codigos') or None, ajustes=ped.get('ajustes') or None)
         if feitos:
-            delete('formularios', f'data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null')
+            cods = sorted({f[0] for f in feitos})
+            delete('formularios', f"data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null&codigo=in.({','.join(cods)})")
         semana = [s.isoformat() for s in sx].index(sexta.isoformat()) + 1
         linhas = []
         for cod, titulo, arq in feitos:

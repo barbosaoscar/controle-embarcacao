@@ -17,7 +17,8 @@ const prox = lista.find(e => atual && e.inicio > atual.inicio);
 let occ = atual ? R.ocorrencias(atual) : [];
 if (prox) occ = occ.concat(R.ocorrencias(prox).filter(o => o.id === 'rancho1'));
 const feitos = new Set((await get('rotinas_feitas', `select=rotina_id,data_ref&data_ref=gte.${R.iso(R.addDias(h, -60))}`)).map(f => f.rotina_id + '@' + f.data_ref));
-occ = occ.filter(o => !feitos.has(o.chave));
+R.aplicarFeitos(occ, feitos);
+occ = occ.filter(o => !o.feito);
 
 const tarde = new Date().getHours() >= 12;
 const deHoje = occ.filter(o => R.iso(o.data) === R.iso(h));

@@ -24,6 +24,11 @@ def norm(s):
     return unicodedata.normalize('NFKD', s or '').encode('ascii', 'ignore').decode().lower().strip()
 
 
+def curto(nome):
+    p = (nome or '').split()
+    return f'{p[0]} {p[-1]}' if len(p) > 1 else (nome or '')
+
+
 def br(d, sep='/'):
     return d.strftime(f'%d{sep}%m{sep}%Y')
 
@@ -118,6 +123,12 @@ def f4425(ctx, tmp):
         ws[f'{col}18'] = f'Data: {br(d)}\nDate:'
     k = ctx['semana']
     folha = '4425' if k == 1 else f'4425 ({k})'
+    troca = {'Aluizio': ctx['taa_refeitorio'], 'Joallyson': ctx['taa_camarotes']}
+    for row in wb[folha].iter_rows():
+        for c in row:
+            if isinstance(c.value, str) and 'O TAA ' in c.value:
+                c.value = re.sub(r'TAA (Aluizio|Joallyson)',
+                                 lambda m: 'TAA ' + (troca[m.group(1)]['nome'].split()[0] if troca[m.group(1)] else m.group(1)), c.value)
     base = os.path.join(tmp, '4425.pdf')
     folha_para_pdf(wb, folha, base, tmp)
     nome = f"Checklist de inspecao Semanal dos Camarotes e Compartimentos Habitaveis {br(ctx['data_doc'], '.')}.pdf"
@@ -162,8 +173,15 @@ def f1791(ctx, tmp):
     wf = wb[folha]
     if k > 1:
         wf['F10'] = dt.datetime.combine(ctx['datas'][k - 1], dt.time())
-    mnc_nome = ctx['mnc'][k - 1] if len(ctx['mnc']) >= k and ctx['mnc'][k - 1] else wf['C71'].value
+    if ctx.get('mnc_trip'):
+        mnc_nome = curto(ctx['mnc_trip']['nome'])
+    else:
+        mnc_nome = ctx['mnc'][k - 1] if len(ctx['mnc']) >= k and ctx['mnc'][k - 1] else wf['C71'].value
     wf['C71'] = mnc_nome
+    if ctx.get('cmt'):
+        wf['C69'] = curto(ctx['cmt']['nome'])
+        if not str(wf['F9'].value or '').startswith('='):
+            wf['F9'] = curto(ctx['cmt']['nome'])
     base = os.path.join(tmp, '1791.pdf')
     folha_para_pdf(wb, folha, base, tmp, paginas=3, datas_seriais=True)
     s = achar(base, 'Signatiure')
@@ -208,7 +226,7 @@ def f2085(ctx, tmp):
 FORMS = {'4425': f4425, '6302': f6302, '1791': f1791, '2085': f2085}
 
 
-def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc, saida, data_doc=None, codigos=None):
+def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc, saida, data_doc=None, codigos=None, ajustes=None):
     """sexta: date da semana; datas: as sextas do embarque (date); tripulantes: lista de dicts a bordo."""
     os.makedirs(saida, exist_ok=True)
     k = [x.isoformat() for x in datas].index(sexta.isoformat()) + 1
@@ -237,11 +255,22 @@ def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc
         return None
 
     a_bordo = [t for t in tripulantes if t.get('a_bordo', True)]
+    aj = ajustes or {}
+    pid = lambda k: by_id.get(aj.get(k)) if aj.get(k) else None
+    taas = [t for t in a_bordo if t['cargo'] == 'TAA']
+    def taa_padrao(chave):
+        for t in taas:
+            if norm(t['nome']).startswith(chave):
+                return t
+        return None
     ctx = dict(
         semana=k, datas=datas, inicio=inicio, data_doc=data_doc or sexta, saida=saida, mnc=mnc, sig=sig, por_nome=por_nome,
         imt=next((t for t in a_bordo if t['cargo'] == 'IMT'), None),
-        cmt=next((t for t in a_bordo if t['cargo'] == 'CMT'), None),
-        manipuladores=[t for t in a_bordo if t['cargo'] in ('CZA', 'TAA')],
+        cmt=pid('cmt_id') or next((t for t in a_bordo if t['cargo'] == 'CMT'), None),
+        mnc_trip=pid('mnc_id'),
+        taa_refeitorio=pid('taa_refeitorio_id') or taa_padrao('aluizio') or (taas[0] if taas else None),
+        taa_camarotes=pid('taa_camarotes_id') or taa_padrao('joallyson') or (taas[1] if len(taas) > 1 else None),
+        manipuladores=[by_id[i] for i in aj['manipuladores'] if i in by_id] if aj.get('manipuladores') else [t for t in a_bordo if t['cargo'] in ('CZA', 'TAA')],
     )
     feitos, erros = [], []
     for cod in (codigos or FORMS):

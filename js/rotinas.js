@@ -162,3 +162,13 @@ export function ocorrencias(e) {
 
 export function diasParaDesembarque(e, ref = hoje()) { return difDias(ref, e.fim); }
 export function diaDoEmbarque(e, ref = hoje()) { return difDias(e.inicio, ref) + 1; }
+
+// Mensal BRAM: o mês que fica com a outra turma (Turma A)
+export function chaveMes(dt) { return iso(new Date(dt.getFullYear(), dt.getMonth(), 1)); }
+export function aplicarFeitos(occ, feitos) {
+  for (const o of occ) {
+    o.feito = feitos.has(o.chave);
+    if (o.mensal && feitos.has('turmaA-bram@' + chaveMes(o.data))) { o.feito = true; o.turmaA = true; }
+  }
+  return occ;
+}
