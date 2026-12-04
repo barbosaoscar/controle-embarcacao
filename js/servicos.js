@@ -16,14 +16,31 @@ const V = { dia: null, estadias: [], servicos: [], empresas: [] };
 const pill = s => `<span class="pill" style="background:${ST[s].bg};color:${ST[s].cor}">${ST[s].nome}</span>`;
 const quem = s => s.executor === 'BRAM' ? 'BRAM' : (s.empresa || 'Terceirizada');
 
+const COR_SIT = { fora: { bg: '#D6E8FA', fg: '#1F5A8B', nome: 'Fora de barra' }, Fundeio: { bg: '#E2E5EA', fg: '#4A5563', nome: 'Fundeado' }, Porto: { bg: '#E8D3BD', fg: '#6B3E17', nome: 'Atracado' } };
+const ICS = {
+  fora: c => `<svg class="ics" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round"><path d="M2 9c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/><path d="M2 15c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2"/></svg>`,
+  Fundeio: c => `<svg class="ics" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V21"/><path d="M8 11h8"/><path d="M4.5 14a7.5 7.5 0 0 0 15 0"/></svg>`,
+  Porto: c => `<svg class="ics" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="9" width="6" height="3" rx="1.2"/><path d="M6.5 12v7M9.5 12v7"/><path d="M3.5 19.5h9"/><path d="M8 9V7"/><path d="M9.5 14.5c4 0 6-4 11-4"/><path d="M9.5 17c4 0 7-3 11-2"/></svg>`,
+};
 async function carregarEstadias() {
-  const { data } = await C.sb.from('estadias').select('*').order('inicio', { ascending: false }).limit(30);
-  V.estadias = data || [];
+  const { data } = await C.sb.from('situacoes').select('*').order('data');
+  V.sits = data || [];
+}
+function sitDia(iso) {
+  let r = null;
+  for (const x of V.sits) { if (x.data <= iso) r = x; else break; }
+  return r ? { tipo: r.tipo, local: r.local } : { tipo: 'fora', local: null };
+}
+function inicioRun(iso) {
+  const { R } = C; const a = sitDia(iso); let d = R.d(iso);
+  for (let i = 0; i < 400; i++) { const p = R.addDias(d, -1), b = sitDia(R.iso(p)); if (b.tipo !== a.tipo || (b.local || '') !== (a.local || '') || R.iso(p) < (V.sits[0]?.data || '0')) break; d = p; }
+  return R.iso(d);
 }
 function estadiaDoDia(iso) {
-  return V.estadias.find(e => e.inicio <= iso && (!e.fim || e.fim >= iso));
+  const a = sitDia(iso);
+  return a.tipo === 'fora' ? null : { tipo: a.tipo, local: a.local, inicio: inicioRun(iso) };
 }
-function situacao(iso) { const e = estadiaDoDia(iso); return e ? e.tipo : 'fora'; }
+function situacao(iso) { return sitDia(iso).tipo; }
 async function garantirAutos(dias) {
   const { R } = C;
   const hoje = R.iso(R.hoje());
@@ -39,22 +56,36 @@ async function garantirAutos(dias) {
 }
 async function mudarSituacao(nova) {
   const { R, sb } = C;
-  const hoje = R.iso(R.hoje());
-  const atual = estadiaDoDia(hoje);
-  if (nova === situacao(hoje)) return;
+  const dia = V.dia, atual = sitDia(dia);
   let local = null;
-  if (nova !== 'fora') { local = prompt(`${SIT[nova]} onde? (opcional)`, atual?.local || ''); if (local === null) return; }
-  if (atual) {
-    if (atual.inicio >= hoje) await sb.from('estadias').delete().eq('id', atual.id);
-    else await sb.from('estadias').update({ fim: R.iso(R.addDias(R.hoje(), -1)) }).eq('id', atual.id);
+  if (nova !== 'fora') {
+    local = prompt(`${SIT[nova]} onde? (opcional)`, atual.tipo === nova ? (atual.local || '') : '');
+    if (local === null) return;
+    local = local.trim() || null;
   }
-  if (nova !== 'fora') await sb.from('estadias').insert({ tipo: nova, local: local.trim() || null, inicio: hoje });
-  else await sb.from('servicos').delete().gte('data', hoje).eq('auto', 'carga').eq('status', 'programado');
+  const antes = sitDia(R.iso(R.addDias(R.d(dia), -1)));
+  if (antes.tipo === nova && (antes.local || null) === local) await sb.from('situacoes').delete().eq('data', dia);   // igual ao dia anterior: só herda
+  else { const { error } = await sb.from('situacoes').upsert({ data: dia, tipo: nova, local }); if (error) return C.toast(error.message); }
+  await carregarEstadias();
+  if (nova === 'fora') await sb.from('servicos').delete().gte('data', R.iso(R.hoje())).gte('data', dia).eq('auto', 'carga').eq('status', 'programado');
+  C.toast(`${SIT[nova]} a partir de ${R.br(R.d(dia), false)}`);
   telaServicos();
 }
 async function servicosEntre(de, ate) {
   const { data } = await C.sb.from('servicos').select('*, servico_fotos(id,caminho)').gte('data', de).lte('data', ate).order('data').order('id');
   return data || [];
+}
+
+function htmlMes(sel, lista) {
+  const { R } = C;
+  const m0 = new Date(sel.getFullYear(), sel.getMonth(), 1), nd = new Date(sel.getFullYear(), sel.getMonth() + 1, 0).getDate();
+  const cel = []; for (let i = 0; i < m0.getDay(); i++) cel.push('<div></div>');
+  for (let d = 1; d <= nd; d++) {
+    const dt = new Date(sel.getFullYear(), sel.getMonth(), d), i = R.iso(dt), c = COR_SIT[situacao(i)];
+    const ss = lista.filter(x => x.data === i && x.status !== 'cancelado'), ok = ss.filter(x => x.status === 'concluido').length;
+    cel.push(`<button class="mdia ${i === V.dia ? 'on' : ''}" data-mdia="${i}" style="background:${c.bg};color:${c.fg}">${ICS[situacao(i)](c.fg)}<b>${d}</b><span>${ss.length ? ok + '/' + ss.length : ''}</span></button>`);
+  }
+  return `<div class="mes-t">${R.MESES[sel.getMonth()]} ${sel.getFullYear()}</div><div class="mesg">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<div class="h">${x}</div>`).join('')}${cel.join('')}</div>`;
 }
 
 // ---------- tela principal ----------
@@ -66,6 +97,8 @@ export async function telaServicos() {
   await carregarEstadias();
   await garantirAutos(Array.from({ length: 7 }, (_, i) => R.iso(R.addDias(ini, i))));
   const todos = await servicosEntre(R.iso(R.addDias(sel, -1)), R.iso(fim));
+  let doMes = [];
+  if (V.mesAberto) { const m0 = new Date(sel.getFullYear(), sel.getMonth(), 1), m1 = new Date(sel.getFullYear(), sel.getMonth() + 1, 0); doMes = await servicosEntre(R.iso(m0), R.iso(m1)); }
   const indicados = await C.indicados().catch(() => []);
   const { data: progr } = await C.sb.from('servicos').select('titulo,data').like('titulo', 'Renovação:%');
   const jaProg = Object.fromEntries((progr || []).map(p => [p.titulo, p.data]));
@@ -76,24 +109,30 @@ export async function telaServicos() {
   const ontem = R.iso(R.addDias(sel, -1));
   const pendOntem = todos.filter(s => s.data === ontem && (s.status === 'programado' || s.status === 'andamento'));
   const hojeIso = R.iso(R.hoje());
-  const est = estadiaDoDia(hojeIso);
+  const est = estadiaDoDia(V.dia);
+  const sitSel = situacao(V.dia);
   const dias = Array.from({ length: 7 }, (_, i) => R.addDias(ini, i));
 
   C.app.innerHTML = `<div class="wrap">
   <header class="hdr"><div class="row"><div style="flex:1"><div class="t1">Serviços de bordo</div><div class="t2">Programação diária · BRAM e terceirizadas</div></div>
     <a class="btn sm" style="background:#fff;color:var(--navy)" href="#relatorio">Relatório</a></div>
-    <div class="sit">${Object.entries(SIT).map(([k, v]) => `<button data-sit="${k}" class="${situacao(hojeIso) === k ? 'on' : ''}">${k === 'fora' ? '🌊' : '⚓'} ${v}</button>`).join('')}</div>
-    <div class="t2" style="margin-top:6px">${est ? `${SIT[est.tipo]}${est.local ? ' · ' + esc(est.local) : ''} desde ${R.br(R.d(est.inicio), false)} (dia ${R.difDias(R.d(est.inicio), R.hoje()) + 1}) · todo dia: limpeza interna e movimentação de carga` : 'Fora de barra · todo dia: limpeza interna'}</div>
+    <div class="t2" style="margin-top:10px">Situação em ${V.dia === hojeIso ? 'hoje' : R.SEMANA[sel.getDay()] + ' ' + R.br(sel, false)} · vale até a próxima mudança</div>
+    <div class="sit">${Object.entries(SIT).map(([k, v]) => `<button data-sit="${k}" class="${sitSel === k ? 'on' : ''}" style="${sitSel === k ? `background:${COR_SIT[k].bg};color:${COR_SIT[k].fg}` : ''}">${ICS[k](sitSel === k ? COR_SIT[k].fg : '#B9C6D6')} ${v}</button>`).join('')}</div>
+    <div class="t2" style="margin-top:6px">${est ? `${SIT[est.tipo]}${est.local ? ' · ' + esc(est.local) : ''} desde ${R.br(R.d(est.inicio), false)} (dia ${R.difDias(R.d(est.inicio), sel) + 1}) · todo dia: limpeza interna e movimentação de carga` : 'Fora de barra · todo dia: limpeza interna'}</div>
   </header>
   <div class="card" style="padding:10px 6px">
     <div style="display:flex;align-items:center;justify-content:space-between;padding:0 6px 6px"><button class="link" id="sem-ant">‹ semana</button>
-      <input type="date" id="ir-dia" value="${V.dia}" style="border:1px solid #D5DAE0;border-radius:9px;height:34px;padding:0 6px"><button class="link" id="sem-prox">semana ›</button></div>
+      <input type="date" id="ir-dia" value="${V.dia}" style="border:1px solid #D5DAE0;border-radius:9px;height:34px;padding:0 6px;max-width:150px"><button class="link" id="sem-prox">semana ›</button></div>
     <div class="dias">${dias.map(dt => {
       const i = R.iso(dt), ss = doIntervalo.filter(s => s.data === i);
       const n = ss.filter(s => s.status !== 'cancelado').length, ok = ss.filter(s => s.status === 'concluido').length;
-      return `<button class="dia ${i === V.dia ? 'on' : ''} ${i === hojeIso ? 'hj' : ''}" data-dia="${i}"><span class="w">${R.SEMANA[dt.getDay()]}</span><span class="n">${dt.getDate()}</span>
-        <span class="c">${n ? `${ok}/${n}` : '·'}</span>${estadiaDoDia(i) ? '<span class="a">⚓</span>' : ''}</button>`;
+      const cs = COR_SIT[situacao(i)];
+      const k = situacao(i);
+      return `<button class="dia sitd ${i === V.dia ? 'on' : ''} ${i === hojeIso ? 'hj' : ''}" data-dia="${i}" style="background:${cs.bg};color:${cs.fg}"><span class="w">${R.SEMANA[dt.getDay()]}</span>${ICS[k](cs.fg)}<span class="n">${dt.getDate()}</span>
+        <span class="c">${n ? `${ok}/${n}` : '·'}</span></button>`;
     }).join('')}</div>
+    <div class="legenda-sit">${Object.entries(COR_SIT).map(([k, c]) => `<span><i style="background:${c.bg}">${ICS[k](c.fg)}</i>${c.nome}</span>`).join('')}<button class="link" id="ver-mes" style="padding:0">Ver mês ›</button></div>
+    <div id="mes" class="${V.mesAberto ? '' : 'hidden'}">${V.mesAberto ? htmlMes(sel, doMes) : ''}</div>
   </div>
   <div class="sec"><h2>${V.dia === hojeIso ? 'Hoje' : R.SEMANA[sel.getDay()] + ' ' + R.br(sel, false)}</h2><span>${V.servicos.length} serviço(s)</span></div>
   <div class="card">
@@ -126,6 +165,8 @@ export async function telaServicos() {
     if (error) return C.toast(error.message);
     C.toast(`${novos.length} serviço(s) trazido(s) para este dia`); telaServicos();
   };
+  document.getElementById('ver-mes').onclick = () => { V.mesAberto = !V.mesAberto; telaServicos(); };
+  C.app.querySelectorAll('[data-mdia]').forEach(b => b.onclick = () => { V.dia = b.dataset.mdia; telaServicos(); });
   const vi = document.getElementById('ver-ind'); if (vi) vi.onclick = () => { V.verTodosInd = true; telaServicos(); };
   C.app.querySelectorAll('[data-sit]').forEach(b => b.onclick = () => mudarSituacao(b.dataset.sit));
   C.app.querySelectorAll('[data-ind]').forEach(b => b.onclick = async () => {
@@ -273,23 +314,30 @@ export async function telaRelatorio() {
   V.relDe ||= R.iso(R.addDias(R.hoje(), -6));
   V.relAte ||= R.iso(R.hoje());
   V.relEx ||= 'todos';
+  V.relCat ||= '';
   await carregarEstadias();
   let ss = await servicosEntre(V.relDe, V.relAte);
   if (V.relEx !== 'todos') ss = ss.filter(s => s.executor === V.relEx);
+  if (V.relCat) ss = ss.filter(s => (s.categoria || '') === V.relCat);
   const fotos = ss.flatMap(s => s.servico_fotos || []);
   const urls = await urlsFotos(fotos);
   const cont = k => ss.filter(s => s.status === k).length;
   const dias = [...new Set(ss.map(s => s.data))];
-  const ests = V.estadias.filter(e => e.inicio <= V.relAte && (!e.fim || e.fim >= V.relDe));
+  const ests = [];
+  for (let d = R.d(V.relDe); d <= R.d(V.relAte); d = R.addDias(d, 1)) {
+    const i = R.iso(d), a = sitDia(i), u = ests[ests.length - 1];
+    if (u && u.tipo === a.tipo && (u.local || '') === (a.local || '')) u.fim = i; else ests.push({ tipo: a.tipo, local: a.local, inicio: i, fim: i });
+  }
   C.app.innerHTML = `<div class="wrap rel"><header class="hdr noprint"><a class="link" style="color:#fff;padding:0" href="#servicos">‹ Serviços</a><div class="t1" style="margin-top:6px">Relatório de serviços</div></header>
   <div class="card noprint"><div class="form">
     <div style="display:flex;gap:8px"><div style="flex:1"><label>De</label><input type="date" id="r-de" value="${V.relDe}"></div><div style="flex:1"><label>Até</label><input type="date" id="r-ate" value="${V.relAte}"></div></div>
     <div class="seg" style="margin:0">${['todos', 'BRAM', 'Terceirizada'].map(x => `<button data-rex="${x}" class="${V.relEx === x ? 'on' : ''}">${x === 'todos' ? 'Todos' : x}</button>`).join('')}</div>
+    <label>Tipo de atividade</label><select id="r-cat"><option value="">Todas</option>${CATEGORIAS.map(c => `<option ${V.relCat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <button class="btn" id="r-print">Imprimir / salvar em PDF</button></div></div>
   <div class="card pad relcorpo">
     <h2 style="font-size:18px">Relatório de serviços – ${esc(C.cfg().embarcacao?.nome || 'Stim Star Brasil')}</h2>
-    <div class="muted" style="margin:4px 0 10px">${R.br(R.d(V.relDe))} a ${R.br(R.d(V.relAte))}${V.relEx !== 'todos' ? ' · ' + V.relEx : ''}</div>
-    ${ests.map(e => `<div class="muted">⚓ ${e.tipo}${e.local ? ' · ' + esc(e.local) : ''}: ${R.br(R.d(e.inicio))}${e.fim ? ' a ' + R.br(R.d(e.fim)) : ' (em andamento)'}</div>`).join('')}
+    <div class="muted" style="margin:4px 0 10px">${R.br(R.d(V.relDe))} a ${R.br(R.d(V.relAte))}${V.relEx !== 'todos' ? ' · ' + V.relEx : ''}${V.relCat ? ' · ' + esc(V.relCat) : ''}</div>
+    ${ests.map(e => `<div class="muted"><span class="pill" style="background:${COR_SIT[e.tipo].bg};color:${COR_SIT[e.tipo].fg};display:inline-flex;align-items:center;gap:4px">${ICS[e.tipo](COR_SIT[e.tipo].fg)}${COR_SIT[e.tipo].nome}</span> ${e.local ? esc(e.local) + ' · ' : ''}${R.br(R.d(e.inicio), false)}${e.fim !== e.inicio ? ' a ' + R.br(R.d(e.fim), false) : ''}</div>`).join('')}
     <div class="resumo">${Object.entries(ST).map(([k, v]) => `<div style="background:${v.bg};color:${v.cor}"><b>${cont(k)}</b><span>${v.nome}</span></div>`).join('')}</div>
     ${dias.map(dd => `<h3 class="rel-dia">${R.SEMANA[R.d(dd).getDay()]} ${R.br(R.d(dd))}</h3>
       ${ss.filter(s => s.data === dd).sort((a, b) => ORDEM[a.status] - ORDEM[b.status]).map(s => `<div class="rel-item"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(s.titulo)}</b>${pill(s.status)}</div>
@@ -299,6 +347,7 @@ export async function telaRelatorio() {
   document.getElementById('r-de').onchange = e => { V.relDe = e.target.value; telaRelatorio(); };
   document.getElementById('r-ate').onchange = e => { V.relAte = e.target.value; telaRelatorio(); };
   C.app.querySelectorAll('[data-rex]').forEach(b => b.onclick = () => { V.relEx = b.dataset.rex; telaRelatorio(); });
+  document.getElementById('r-cat').onchange = e => { V.relCat = e.target.value; telaRelatorio(); };
   document.getElementById('r-print').onclick = () => window.print();
 }
 

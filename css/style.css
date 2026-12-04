@@ -149,3 +149,13 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .hr .h{color:var(--mut);font-weight:600}.hr .i{font-size:20px}.hr b{font-size:15px}.hr small{display:block;font-size:9px;color:var(--mut);text-align:center}.hr .g{color:var(--mut);font-size:10px}
 .dd{display:flex;gap:10px;align-items:center;padding:11px 14px;border-top:1px solid var(--line)}.dd:first-child{border-top:0}
 .dd-d{width:44px;display:flex;flex-direction:column;font-size:12px;text-transform:capitalize}.dd-d span{color:var(--mut);font-size:11px}.dd-i{font-size:26px}.dd-x{flex:1;font-size:13px;min-width:0}.dd-x .muted{font-size:11.5px;margin-top:2px}
+
+.legenda-sit{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;color:var(--mut);padding:10px 8px 2px}.legenda-sit i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}.legenda-sit .link{margin-left:auto;font-size:12px}
+.mes-t{font-weight:700;text-transform:capitalize;padding:12px 8px 6px}.mesg{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;padding:0 4px 6px}.mesg .h{font-size:10px;color:var(--mut);text-align:center}
+.mdia{border:0;border-radius:9px;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;padding:0}.mdia b{font-size:14px}.mdia span{font-size:9px}.mdia.on{outline:2.5px solid var(--navy)}
+
+.ics{width:18px;height:18px;display:block;flex:none}.sit button{display:flex;align-items:center;justify-content:center;gap:5px}
+.dia.sitd{gap:1px}.dia.sitd .w,.dia.sitd .c{color:inherit;opacity:.8}.dia.sitd.on{outline:2.5px solid var(--navy);outline-offset:0}.dia.hj:not(.on){outline:2px dashed var(--red2)}
+.legenda-sit i{width:18px!important;height:18px!important;border-radius:5px!important;display:inline-flex!important;align-items:center;justify-content:center;vertical-align:middle!important}.legenda-sit i .ics{width:14px;height:14px}.legenda-sit span{display:inline-flex;align-items:center;gap:4px}
+.mdia{gap:1px}.mdia .ics{width:15px;height:15px}.pill .ics{width:13px;height:13px}
+.sit button{white-space:nowrap;font-size:12px;gap:4px;padding:0 4px}.sit .ics{width:16px;height:16px}
