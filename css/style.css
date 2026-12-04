@@ -138,3 +138,14 @@ td.v{background:#FDECEC!important;color:#7A1414}td.a{background:#FFF1D6!importan
 @media print{.nav,.noprint,.toast{display:none!important}body{padding:0;background:#fff}.card{margin:0;box-shadow:none}.rel-item{break-inside:avoid}}
 
 .sit{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:rgba(255,255,255,.1);border-radius:12px;padding:3px;margin-top:12px}.sit button{border:0;background:none;color:#B9C6D6;font-weight:600;font-size:12.5px;height:36px;border-radius:9px;cursor:pointer}.sit button.on{background:#fff;color:var(--navy)}
+
+a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;color:var(--red2);font-weight:600;margin-top:6px}
+.mares{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}.me{flex:1 1 calc(50% - 6px);display:flex;flex-direction:column;gap:1px;border-radius:10px;padding:7px 10px;background:#EEF3F9;font-size:12px}
+.me.baixa{background:#F4F5F7}.me-t{font-weight:600;color:var(--navy);font-size:11px}.me.baixa .me-t{color:#5B6878}.me b{font-size:17px;font-family:'Space Grotesk'}.me .me-h{display:flex;align-items:baseline;gap:8px}
+.mr-p{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut)}.mr-p span{color:var(--red2);font-weight:600;white-space:nowrap}
+.mr-agora{margin-top:10px;font-size:14px;background:#FFF5F5;border-radius:10px;padding:10px 12px;color:var(--txt)}
+.eixo{display:flex;justify-content:space-between;font-size:10px;color:var(--mut);margin-top:-2px}
+.horas{display:flex;overflow-x:auto;gap:6px;padding:12px}.hr{flex:none;width:64px;background:#F4F7FB;border-radius:12px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px}
+.hr .h{color:var(--mut);font-weight:600}.hr .i{font-size:20px}.hr b{font-size:15px}.hr small{display:block;font-size:9px;color:var(--mut);text-align:center}.hr .g{color:var(--mut);font-size:10px}
+.dd{display:flex;gap:10px;align-items:center;padding:11px 14px;border-top:1px solid var(--line)}.dd:first-child{border-top:0}
+.dd-d{width:44px;display:flex;flex-direction:column;font-size:12px;text-transform:capitalize}.dd-d span{color:var(--mut);font-size:11px}.dd-i{font-size:26px}.dd-x{flex:1;font-size:13px;min-width:0}.dd-x .muted{font-size:11.5px;margin-top:2px}

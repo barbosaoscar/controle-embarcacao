@@ -10,6 +10,7 @@ const $nav = document.getElementById('nav');
 const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert: [], cols: [], meta: {}, forms: [], calAberto: false, mesEscala: null };
 
 // ---------- utilidades ----------
+queueMicrotask(() => T.initTempo({ app: $app }));
 queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
@@ -99,9 +100,9 @@ async function rotear() {
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -266,7 +267,7 @@ function telaTempo() {
   <div style="height:16px"></div></div>`;
   T.buscarTempo().then(l => { const el = document.getElementById('tempo'); if (el) el.innerHTML = T.htmlTempo(l); })
     .catch(() => { const el = document.getElementById('tempo'); if (el) el.innerHTML = '<div class="vazio">Sem conexão para a previsão.</div>'; });
-  T.buscarMare(R.iso(h)).then(l => { const el = document.getElementById('mare'); if (el) el.innerHTML = T.htmlMare(l, agora.getHours() + agora.getMinutes() / 60) + '<div class="muted" style="padding:0 14px 12px">Para manobra, use a tábua oficial da Marinha (DHN).</div>'; })
+  T.buscarMareSerie(h).then(l => { const el = document.getElementById('mare'); if (el) el.innerHTML = T.htmlMareResumo(l, agora) + '<div class="muted" style="padding:0 14px 12px">Toque para ver os próximos dias. Para manobra, use a tábua oficial da Marinha (DHN).</div>'; })
     .catch(() => { const el = document.getElementById('mare'); if (el) el.innerHTML = '<div class="vazio">Sem conexão para a maré.</div>'; });
 }
 
