@@ -2,8 +2,7 @@
 
 App pessoal do Imediato (PWA) com GitHub Pages + Supabase.
 
-- `index.html`: app do Oscar (login com e-mail e senha)
-- `bordo.html`: acesso do barco por PIN (só certificados, visual vermelho e branco)
+- `index.html`: abre na tela do PIN do barco (só certificados). O Oscar entra por "Entrar com e-mail" e vê o app completo.
 - `supabase/schema.sql`: banco de dados e regras de acesso
 - `forms/`: modelos da empresa + motor que gera os formulários de sexta (roda no GitHub Actions)
 - `scripts/lembretes.mjs`: notificações diárias no iPhone

@@ -12,7 +12,6 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
 const LOGO_APP = 'icons/logo_chief_mate.png';
 const LOGO_BORDO = 'icons/logo_controle.png';
-const MODO_BORDO = location.pathname.endsWith('bordo.html');
 function parseValor(v) {
   if (!v) return null;
   const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -92,9 +91,9 @@ function desenharNav(rota) {
 async function rotear() {
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
-  if (!S.papel) { desenharNav(''); return (MODO_BORDO || rota === 'pin') ? telaPin() : telaLogin(); }
+  marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
-  if (S.papel === 'bordo' || (MODO_BORDO && S.papel)) { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
+  if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
   const r = rota || 'inicio';
   desenharNav(r);
   window.scrollTo(0, 0);
@@ -103,23 +102,34 @@ async function rotear() {
 }
 window.addEventListener('hashchange', rotear);
 
+// ---------- marca (ícone e nome) ----------
+function marca() {
+  const adm = S.papel === 'admin';
+  const set = (id, attr, v) => { const el = document.getElementById(id); if (el && el.getAttribute(attr) !== v) el.setAttribute(attr, v); };
+  set('mf', 'href', adm ? 'manifest.webmanifest' : 'manifest-bordo.webmanifest');
+  set('ati', 'href', adm ? 'icons/icon-180.png' : 'icons/bordo-180.png');
+  set('fav', 'href', adm ? 'icons/icon-192.png' : 'icons/bordo-192.png');
+  set('tc', 'content', adm ? '#13283F' : '#C8102E');
+  document.title = adm ? 'Chief Mate Routine' : 'Controle de Certificados';
+}
+
 // ---------- login ----------
 function telaLogin() {
   $app.innerHTML = `<div class="login"><div class="box">
-    <img src="${LOGO_APP}" alt="">
+    <div style="text-align:center;font-family:'Space Grotesk';font-weight:700;font-size:20px;margin-bottom:10px">Entrar</div>
     <form class="form" id="f" style="padding:0">
       <label>E-mail</label><input name="email" type="email" autocomplete="username" required>
       <label>Senha</label><input name="senha" type="password" autocomplete="current-password" required>
       <button class="btn full" style="margin-top:6px">Entrar</button>
     </form>
-    <div style="text-align:center;margin-top:14px"><a class="link" href="#pin">Acesso de bordo (PIN)</a></div>
+    <div style="text-align:center;margin-top:14px"><a class="link" href="#">‹ Voltar ao PIN</a></div>
   </div></div>`;
   document.getElementById('f').onsubmit = async ev => {
     ev.preventDefault();
     const f = new FormData(ev.target);
     const { error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('senha') });
     if (error) return toast('E-mail ou senha incorretos');
-    await iniciar();
+    location.hash = ''; await iniciar();
   };
 }
 function telaPin() {
@@ -129,6 +139,7 @@ function telaPin() {
     <div class="muted" style="text-align:center;margin-top:4px">Digite o PIN de bordo</div>
     <div class="pin">${Array.from({ length: 6 }, (_, i) => `<input inputmode="numeric" maxlength="1" data-i="${i}">`).join('')}</div>
     <button class="btn red full" id="ok">Entrar</button>
+    <div style="text-align:center;margin-top:12px"><a class="link" style="color:var(--mut);font-weight:500" href="#login">Entrar com e-mail</a></div>
   </div></div>`;
   const ins = [...$app.querySelectorAll('.pin input')];
   ins[0].focus();

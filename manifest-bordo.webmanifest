@@ -1,7 +1,7 @@
 {
  "name": "Controle de Certificados",
  "short_name": "Certificados",
- "start_url": "./bordo.html",
+ "start_url": "./",
  "scope": "./",
  "display": "standalone",
  "background_color": "#C8102E",
