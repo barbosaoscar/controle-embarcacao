@@ -1,0 +1,521 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY, EMAIL_BORDO } from './config.js';
+import * as R from './rotinas.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const $app = document.getElementById('app');
+const $nav = document.getElementById('nav');
+const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert: [], cols: [], meta: {}, forms: [], calAberto: false, mesEscala: null };
+
+// ---------- utilidades ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+const LOGO_APP = 'icons/logo_chief_mate.png';
+const LOGO_BORDO = 'icons/logo_controle.png';
+const MODO_BORDO = location.pathname.endsWith('bordo.html');
+function parseValor(v) {
+  if (!v) return null;
+  const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
+}
+function substituido(c) {
+  // NR-34 Admissional é substituído pelo Periódico (regra combinada)
+  if (!/admissional/i.test(c?.certificado || '')) return false;
+  return S.cert.some(x => x.tripulante_id === c.tripulante_id && /peri[oó]dico/i.test(x.certificado) && x.validade && R.d(x.validade) >= R.hoje());
+}
+function situacao(c, col) {
+  if (c && substituido(c)) return { cls: '', txt: 'substituído' };
+  const v = (c?.valor || '').trim();
+  if (!v) return { cls: '', txt: '' };
+  if (v === '-') return { cls: '', txt: '–' };
+  if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeter.' };
+  const dt = c.validade ? R.d(c.validade) : parseValor(v);
+  if (!dt) return { cls: '', txt: v };
+  if (col?.sem_validade) return { cls: '', txt: R.br(dt) };
+  const dias = R.difDias(R.hoje(), dt);
+  return { cls: dias < 0 ? 'v' : dias <= 90 ? 'a' : 'o', txt: R.br(dt), dias };
+}
+
+// ---------- dados ----------
+async function carregarBase() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) { S.papel = null; return; }
+  const { data: p } = await sb.from('perfis').select('papel').eq('user_id', user.id).maybeSingle();
+  S.papel = p?.papel || 'sem-perfil';
+  S.email = user.email;
+  if (S.papel === 'admin') {
+    const [cfg, emb, feitos] = await Promise.all([
+      sb.from('config').select('*'),
+      sb.from('embarques').select('*').order('inicio'),
+      sb.from('rotinas_feitas').select('rotina_id,data_ref').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
+    ]);
+    S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
+    S.ajustes = emb.data || [];
+    S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
+  }
+}
+async function carregarCert() {
+  const tabela = S.papel === 'admin' ? 'tripulantes' : 'tripulantes_bordo';
+  const [t, c, cols, meta] = await Promise.all([
+    sb.from(tabela).select('*').order('ordem'),
+    sb.from('certificados').select('*'),
+    sb.from('planilha_colunas').select('*').order('ordem'),
+    sb.from('planilha_meta').select('*'),
+  ]);
+  S.trip = t.data || []; S.cert = c.data || []; S.cols = cols.data || [];
+  S.meta = Object.fromEntries((meta.data || []).map(r => [r.chave, r.valor]));
+}
+async function carregarForms(e) {
+  const { data } = await sb.from('formularios').select('*').gte('data_ref', R.iso(R.addDias(e.inicio, -1))).lte('data_ref', R.iso(e.fim)).order('data_ref').order('codigo');
+  S.forms = data || [];
+}
+function escalaLista() {
+  const cfg = S.cfg.escala || { ancora_embarque: '2026-11-18', dias_bordo: 28, dias_folga: 28 };
+  const h = R.hoje();
+  return R.embarques(cfg, S.ajustes, R.addDias(h, -400), R.addDias(h, 400));
+}
+
+// ---------- navegação ----------
+const NAV = [
+  ['inicio', 'Início', '<path d="M3 10.5 12 3l9 7.5V21H3z"/>'],
+  ['escala', 'Escala', '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>'],
+  ['formularios', 'Formulários', '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>'],
+  ['certificados', 'Certificados', '<circle cx="12" cy="9" r="5"/><path d="m8.5 13-1.5 8 5-3 5 3-1.5-8"/>'],
+  ['mais', 'Mais', '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>'],
+];
+function desenharNav(rota) {
+  if (S.papel !== 'admin') { $nav.hidden = true; document.body.classList.add('sem-nav'); return; }
+  document.body.classList.remove('sem-nav');
+  $nav.hidden = false;
+  $nav.innerHTML = NAV.map(([id, nome, svg]) => `<a href="#${id}" class="${rota === id ? 'on' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>${nome}</a>`).join('');
+}
+async function rotear() {
+  const rota = (location.hash.slice(1) || '').split('/')[0];
+  const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
+  if (!S.papel) { desenharNav(''); return (MODO_BORDO || rota === 'pin') ? telaPin() : telaLogin(); }
+  if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
+  if (S.papel === 'bordo' || (MODO_BORDO && S.papel)) { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
+  const r = rota || 'inicio';
+  desenharNav(r);
+  window.scrollTo(0, 0);
+  const telas = { inicio: telaInicio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
+  (telas[r] || telaInicio)();
+}
+window.addEventListener('hashchange', rotear);
+
+// ---------- login ----------
+function telaLogin() {
+  $app.innerHTML = `<div class="login"><div class="box">
+    <img src="${LOGO_APP}" alt="">
+    <form class="form" id="f" style="padding:0">
+      <label>E-mail</label><input name="email" type="email" autocomplete="username" required>
+      <label>Senha</label><input name="senha" type="password" autocomplete="current-password" required>
+      <button class="btn full" style="margin-top:6px">Entrar</button>
+    </form>
+    <div style="text-align:center;margin-top:14px"><a class="link" href="#pin">Acesso de bordo (PIN)</a></div>
+  </div></div>`;
+  document.getElementById('f').onsubmit = async ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const { error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('senha') });
+    if (error) return toast('E-mail ou senha incorretos');
+    await iniciar();
+  };
+}
+function telaPin() {
+  $app.innerHTML = `<div class="login" style="background:#C8102E"><div class="box">
+    <img src="${LOGO_BORDO}" alt="Controle de Certificados">
+    <div style="text-align:center;font-family:'Space Grotesk';font-weight:700;font-size:20px;letter-spacing:.05em">STIM STAR BRASIL</div>
+    <div class="muted" style="text-align:center;margin-top:4px">Digite o PIN de bordo</div>
+    <div class="pin">${Array.from({ length: 6 }, (_, i) => `<input inputmode="numeric" maxlength="1" data-i="${i}">`).join('')}</div>
+    <button class="btn red full" id="ok">Entrar</button>
+  </div></div>`;
+  const ins = [...$app.querySelectorAll('.pin input')];
+  ins[0].focus();
+  ins.forEach((el, i) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, ''); if (el.value && ins[i + 1]) ins[i + 1].focus(); if (ins.every(x => x.value)) entrar(); }));
+  ins.forEach((el, i) => el.addEventListener('keydown', e => { if (e.key === 'Backspace' && !el.value && ins[i - 1]) ins[i - 1].focus(); }));
+  const entrar = async () => {
+    const pin = ins.map(x => x.value).join('');
+    const { error } = await sb.auth.signInWithPassword({ email: EMAIL_BORDO, password: pin });
+    if (error) { toast('PIN incorreto'); ins.forEach(x => x.value = ''); ins[0].focus(); return; }
+    location.hash = ''; await iniciar();
+  };
+  document.getElementById('ok').onclick = entrar;
+}
+function telaSemPerfil() {
+  $app.innerHTML = `<div class="login"><div class="box"><h2>Usuário sem perfil</h2><p class="muted">Este login existe, mas ainda não tem perfil (admin ou bordo). Rode o bloco final do arquivo schema.sql no Supabase.</p><button class="btn ghost full" id="sair">Sair</button></div></div>`;
+  document.getElementById('sair').onclick = sair;
+}
+async function sair() { await sb.auth.signOut(); S.papel = null; location.hash = ''; rotear(); }
+
+// ---------- Início ----------
+function ocorrenciasRelevantes() {
+  const lista = escalaLista();
+  const h = R.hoje();
+  const atual = R.embarqueAtual(lista, h);
+  if (!atual) return { atual: null, occ: [] };
+  let occ = R.ocorrencias(atual);
+  // na folga, mostra também o 1º rancho do próximo embarque
+  const prox = lista.find(e => e.inicio > atual.inicio);
+  if (prox) occ = occ.concat(R.ocorrencias(prox).filter(o => o.id === 'rancho1'));
+  occ.forEach(o => o.feito = S.feitos.has(o.chave));
+  return { atual, occ };
+}
+async function marcar(o, el) {
+  const dt = R.iso(o.data);
+  if (S.feitos.has(o.chave)) {
+    await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
+    S.feitos.delete(o.chave);
+  } else {
+    const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: dt });
+    if (error) return toast('Não consegui salvar: ' + error.message);
+    S.feitos.add(o.chave);
+  }
+  rotear();
+}
+function linhaRotina(o, h) {
+  const late = !o.feito && o.data < h;
+  const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
+  const extra = [o.codigo, o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
+  const link = o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : '';
+  return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
+    <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
+}
+function ligarChecks(occ) {
+  $app.querySelectorAll('.chk[data-k]').forEach(b => b.onclick = () => marcar(occ.find(o => o.chave === b.dataset.k), b));
+}
+async function telaInicio() {
+  const { atual, occ } = ocorrenciasRelevantes();
+  const h = R.hoje();
+  if (!atual) { $app.innerHTML = '<div class="vazio">Configure a escala em Ajustes.</div>'; return; }
+  await carregarForms(atual);
+  const pend = occ.filter(o => !o.feito && o.data <= h);
+  const total = R.difDias(atual.inicio, atual.fim) + 1;
+  const dia = R.diaDoEmbarque(atual, h);
+  const faltam = atual.aBordo ? R.diasParaDesembarque(atual, h) : R.difDias(h, atual.inicio);
+  const pct = atual.aBordo ? Math.min(100, Math.round(dia / total * 100)) : 0;
+  // semana em volta de hoje
+  const seg = R.addDias(h, -((h.getDay() + 6) % 7));
+  const dias = Array.from({ length: 7 }, (_, i) => R.addDias(seg, i));
+  const cor = dt => { const os = occ.filter(o => R.iso(o.data) === R.iso(dt)); if (!os.length) return ''; if (os.some(o => !o.feito && o.data < h)) return 'var(--red2)'; if (os.every(o => o.feito)) return 'var(--green)'; return 'var(--yellow)'; };
+  const sextas = R.sextasDoEmbarque(atual);
+  const proxSexta = sextas.find(s => s >= h) || sextas[sextas.length - 1];
+  const semIdx = sextas.findIndex(s => R.iso(s) === R.iso(proxSexta)) + 1;
+  const daSexta = occ.filter(o => o.tipo === 'sexta' && R.iso(o.data) === R.iso(proxSexta));
+  const formsSexta = S.forms.filter(f => f.data_ref === R.iso(proxSexta));
+  const proximos = occ.filter(o => !o.feito && o.data > h && o.tipo !== 'sexta').slice(0, 6);
+
+  $app.innerHTML = `<div class="wrap">
+  <header class="hdr"><div class="row">
+    <img class="logo" src="${LOGO_APP}" alt="">
+    <div style="flex:1"><div class="t1">Chief Mate Routine</div><div class="t2">${esc(S.cfg.embarcacao?.nome || 'Stim Star Brasil')} · Turma ${esc(S.cfg.embarcacao?.turma || 'B')}</div></div>
+    <button class="calbtn" id="cal"><span class="m">${R.MESES[h.getMonth()].slice(0, 3).toUpperCase()}</span><span class="dd">${String(h.getDate()).padStart(2, '0')}</span>${pend.length ? `<span class="badge">${pend.length}</span>` : ''}</button>
+  </div>
+  <div class="count"><div class="n">${faltam}</div><div style="flex:1"><div class="l1">${atual.aBordo ? 'dias para o desembarque' : 'dias para o embarque'}</div>
+    <div class="l2">${atual.aBordo ? `${R.SEMANA[atual.fim.getDay()]} ${R.br(atual.fim, false)} · dia ${dia} de ${total} a bordo` : `${R.SEMANA[atual.inicio.getDay()]} ${R.br(atual.inicio, false)} · viagem na véspera`}</div>
+    ${atual.aBordo ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></div>
+  </header>
+
+  <section class="card pad float ${S.calAberto || pend.length ? '' : 'hidden'}" id="pend">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:14px">Rotinas em aberto</b><span style="font-size:12px;color:${pend.length ? 'var(--red2)' : 'var(--green)'};font-weight:600">${pend.length ? pend.length + ' pendente' + (pend.length > 1 ? 's' : '') : 'tudo em dia'}</span></div>
+    <div class="week">${dias.map(dt => `<div class="${R.iso(dt) === R.iso(h) ? 'on' : ''}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div><div class="n">${String(dt.getDate()).padStart(2, '0')}</div><div class="p">${cor(dt) ? `<i style="background:${cor(dt)}"></i>` : ''}</div></div>`).join('')}</div>
+    ${pend.length ? pend.map(o => linhaRotina(o, h)).join('') : '<div class="vazio">Nenhuma rotina atrasada.</div>'}
+  </section>
+
+  ${atual.aBordo && proxSexta ? `
+  <div class="sec"><h2>${R.iso(proxSexta) === R.iso(h) ? 'Hoje' : 'Sexta ' + R.br(proxSexta, false)} · semanais</h2><span>Semana ${semIdx} de ${sextas.length}</span></div>
+  <div class="card">
+    <div class="item" style="background:#EEF3F9"><div class="tx"><div class="a">${formsSexta.filter(f => f.status === 'pronto').length} formulário(s) pronto(s)</div><div class="b">gerados automaticamente na sexta de manhã</div></div><a class="btn sm" href="#formularios">Abrir</a></div>
+    ${daSexta.map(o => linhaRotina(o, h)).join('')}
+  </div>` : ''}
+
+  <div class="sec"><h2>Próximos</h2><a class="link" href="#rotinas">Ver todas</a></div>
+  <div class="card">${proximos.length ? proximos.map(o => linhaRotina(o, h)).join('') : '<div class="vazio">Nada nos próximos dias.</div>'}</div>
+  <div style="height:16px"></div></div>`;
+  document.getElementById('cal').onclick = () => { S.calAberto = !S.calAberto; document.getElementById('pend').classList.toggle('hidden'); };
+  ligarChecks(occ);
+}
+
+function telaRotinas() {
+  const { atual, occ } = ocorrenciasRelevantes();
+  const h = R.hoje();
+  if (!atual) return;
+  const grupos = {};
+  for (const o of occ) { const g = o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Rotinas do embarque</div><div class="t2">${R.br(atual.inicio)} a ${R.br(atual.fim)}</div></header>
+  ${Object.entries(grupos).map(([g, os]) => `<div class="cap">${esc(g.toUpperCase())}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`).join('')}<div style="height:16px"></div></div>`;
+  ligarChecks(occ);
+}
+
+// ---------- Escala ----------
+function telaEscala() {
+  const lista = escalaLista();
+  const h = R.hoje();
+  S.mesEscala ||= new Date(h.getFullYear(), h.getMonth(), 1);
+  const m = S.mesEscala;
+  const ini = new Date(m.getFullYear(), m.getMonth(), 1);
+  const nd = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const off = ini.getDay();
+  const cells = [];
+  for (let i = 0; i < off; i++) cells.push('<div></div>');
+  for (let dd = 1; dd <= nd; dd++) {
+    const dt = new Date(m.getFullYear(), m.getMonth(), dd);
+    cells.push(`<div class="c ${R.estadoDia(dt, lista)} ${R.iso(dt) === R.iso(h) ? 'hj' : ''}">${dd}</div>`);
+  }
+  const futuros = lista.filter(e => e.fim >= h).slice(0, 4);
+  const atual = R.embarqueAtual(lista, h);
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Escala 28x28</div><div class="t2">${atual?.aBordo ? `A bordo · desembarque ${R.br(atual.fim)}` : atual ? `Folga · embarque ${R.br(atual.inicio)}` : ''}</div></header>
+  <div class="card"><div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px 0">
+    <button class="link" id="ant">‹</button><b style="text-transform:capitalize">${R.MESES[m.getMonth()]} ${m.getFullYear()}</b><button class="link" id="prox">›</button></div>
+    <div class="cal">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<div class="h">${x}</div>`).join('')}${cells.join('')}</div>
+    <div class="legend"><span><i style="background:#FAD58A"></i>A bordo</span><span><i style="background:#F5C0C0"></i>Viagem</span><span><i style="background:#C9E4B4"></i>Folga</span></div></div>
+  <div class="sec"><h2>Próximos embarques</h2></div>
+  <div class="card">${futuros.map(e => `<div class="item"><span class="dot" style="background:#E8A317"></span><div class="tx"><div class="a">${R.br(e.inicio)} → ${R.br(e.fim)}</div><div class="b">viagem ${R.SEMANA[R.addDias(e.inicio, -1).getDay()]} ${R.br(R.addDias(e.inicio, -1), false)}${e.ajustado ? ' · ajustado' : ''}</div></div></div>`).join('')}</div>
+  <div style="height:16px"></div></div>`;
+  document.getElementById('ant').onclick = () => { S.mesEscala = new Date(m.getFullYear(), m.getMonth() - 1, 1); telaEscala(); };
+  document.getElementById('prox').onclick = () => { S.mesEscala = new Date(m.getFullYear(), m.getMonth() + 1, 1); telaEscala(); };
+}
+
+// ---------- Formulários ----------
+const NOMES_FORM = { '4425': 'Camarotes e Compartimentos', '6302': 'Rotinas do Serviço de Alimentação', '1791': 'Peação e Elevação de Carga', '2085': 'Saúde do Manipulador' };
+async function urlAssinada(caminho) {
+  const { data, error } = await sb.storage.from('formularios').createSignedUrl(caminho, 600);
+  if (error) throw error; return data.signedUrl;
+}
+async function baixarZip(lista, nome) {
+  toast('Preparando o zip…');
+  const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
+  const zip = new JSZip();
+  for (const f of lista) {
+    const { data } = await sb.storage.from('formularios').download(f.arquivo);
+    if (data) zip.file(f.arquivo.split('/').pop(), data);
+  }
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
+}
+async function telaFormularios() {
+  const lista = escalaLista();
+  const atual = R.embarqueAtual(lista);
+  if (!atual) return;
+  await carregarForms(atual);
+  const sextas = R.sextasDoEmbarque(atual);
+  const h = R.hoje();
+  const blocos = sextas.map((s, i) => {
+    const fs = S.forms.filter(f => f.data_ref === R.iso(s));
+    const prontos = fs.filter(f => f.status === 'pronto' && f.arquivo);
+    const pedido = fs.some(f => f.status === 'pedido' || f.status === 'gerando');
+    return `<div class="sec"><h2>Sexta ${R.br(s, false)}</h2><span>Semana ${i + 1} de ${sextas.length}</span></div>
+    <div class="card">
+      ${prontos.length ? `<div class="item" style="background:#EEF3F9"><div class="tx"><div class="a">${prontos.length} PDF(s) prontos</div><div class="b">datados ${R.br(s)}</div></div><button class="btn sm" data-zip="${R.iso(s)}">Baixar todos (.zip)</button></div>` : ''}
+      ${prontos.map(f => `<div class="item"><span class="dot" style="background:var(--green)"></span><div class="tx"><div class="a">${esc(f.titulo || NOMES_FORM[f.codigo] || f.codigo)}</div><div class="b">${esc(f.codigo)} · ${esc(f.arquivo.split('/').pop())}</div></div><button class="link" data-pdf="${esc(f.arquivo)}">Ver</button></div>`).join('')}
+      ${fs.filter(f => f.status === 'erro').map(f => `<div class="item"><span class="dot" style="background:var(--red2)"></span><div class="tx"><div class="a">Erro ao gerar ${esc(f.codigo)}</div><div class="b">${esc(f.erro || '')}</div></div></div>`).join('')}
+      ${pedido ? '<div class="vazio">⏳ Gerando… costuma levar de 5 a 20 minutos.</div>' : ''}
+      ${!prontos.length && !pedido ? `<div class="vazio">${s > h ? 'Serão gerados automaticamente na sexta de manhã.' : 'Ainda não gerados.'}</div>` : ''}
+      <div class="item"><div class="tx"><div class="b">Gerar de novo com outra data</div></div><input type="date" value="${R.iso(s)}" data-dt="${R.iso(s)}" style="height:36px;border:1px solid #D5DAE0;border-radius:9px;padding:0 6px"><button class="btn sm ghost" data-gerar="${R.iso(s)}" data-sem="${i + 1}">Gerar</button></div>
+    </div>`;
+  }).join('');
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Formulários semanais</div><div class="t2">Embarque ${R.br(atual.inicio, false)} a ${R.br(atual.fim, false)} · 4425, 6302, 1791 e 2085</div></header>${blocos}<div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); w.location = await urlAssinada(b.dataset.pdf); });
+  $app.querySelectorAll('[data-zip]').forEach(b => b.onclick = () => baixarZip(S.forms.filter(f => f.data_ref === b.dataset.zip && f.status === 'pronto' && f.arquivo), `Formularios ${R.br(R.d(b.dataset.zip)).replace(/\//g, '.')}.zip`));
+  $app.querySelectorAll('[data-gerar]').forEach(b => b.onclick = async () => {
+    const sexta = b.dataset.gerar;
+    const dataDoc = $app.querySelector(`[data-dt="${sexta}"]`).value || sexta;
+    const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: sexta, semana: +b.dataset.sem, status: 'pedido', pedido: { data_documento: dataDoc } });
+    if (error) return toast(error.message);
+    toast('Pedido enviado. Os PDFs aparecem aqui em alguns minutos.'); telaFormularios();
+  });
+}
+
+// ---------- Certificados ----------
+function certsDe(id) { return S.cert.filter(c => c.tripulante_id === id); }
+function resumo(id) {
+  let v = 0, a = 0;
+  for (const c of certsDe(id)) { const col = S.cols.find(x => x.coluna === c.coluna); const s = situacao(c, col); if (s.cls === 'v') v++; else if (s.cls === 'a') a++; }
+  return { v, a };
+}
+async function telaCertificados() {
+  await carregarCert();
+  const bordo = S.papel === 'bordo';
+  const ult = S.meta.ultima_atualizacao || '';
+  $app.innerHTML = `<div class="wrap">
+  <header class="hdr ${bordo ? 'red' : ''}">
+    ${bordo ? `<div class="row"><div style="background:#fff;border-radius:14px;padding:6px 8px;display:flex"><img src="${LOGO_BORDO}" style="height:40px" alt=""></div><div style="flex:1"></div><button class="link" style="color:#fff" id="sair">Sair</button></div>
+    <div style="font-family:'Space Grotesk';font-weight:700;font-size:24px;letter-spacing:.06em;margin-top:14px">STIM STAR BRASIL</div>` : `<div class="t1">Certificados da tripulação</div>`}
+    <div class="t2" style="margin-top:2px">Controle de Certificados · Turma B · ${S.trip.length} tripulantes${ult ? ' · ' + esc(ult) : ''}</div>
+    <div style="display:flex;gap:8px;margin-top:14px">
+      <a class="btn sm" style="flex:1;background:#fff;color:${bordo ? 'var(--red)' : 'var(--navy)'}" href="#planilha">Ver planilha</a>
+      <a class="btn sm" style="flex:1.3;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#vencendo">Vencidos e a vencer</a>
+    </div>
+  </header>
+  <div class="card">${S.trip.map(t => { const r = resumo(t.id); return `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">${certsDe(t.id).filter(c => c.valor && c.valor !== '-').length} registros</div></div>${r.v ? `<span class="pill v">${r.v} vencido${r.v > 1 ? 's' : ''}</span>` : ''}${r.a ? `<span class="pill a">${r.a} a vencer</span>` : ''}${!r.v && !r.a ? '<span class="pill o">em dia</span>' : ''}</a>`; }).join('')}</div>
+  <div class="muted" style="margin:12px 18px">Leitura automática de PDFs novos: chega na próxima versão.</div>
+  <div style="height:16px"></div></div>`;
+  const s = document.getElementById('sair'); if (s) s.onclick = sair;
+}
+const telaBordo = telaCertificados;
+async function telaTripulante(id) {
+  if (!S.trip.length) await carregarCert();
+  const t = S.trip.find(x => x.id === id);
+  if (!t) { location.hash = 'certificados'; return; }
+  const linhas = S.cols.map(col => ({ col, c: S.cert.find(c => c.tripulante_id === id && c.coluna === col.coluna) })).filter(x => x.c && x.c.valor && x.c.valor !== '-');
+  const ordem = { v: 0, a: 1, o: 2, '': 3 };
+  linhas.sort((a, b) => ordem[situacao(a.c, a.col).cls] - ordem[situacao(b.c, b.col).cls]);
+  $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
+    <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''}</div></header>
+  <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div><span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div><div style="height:16px"></div></div>`;
+}
+async function telaPlanilha() {
+  if (!S.cols.length) await carregarCert();
+  const cols = S.cols.filter(col => S.cert.some(c => c.coluna === col.coluna && c.valor && c.valor !== '-'));
+  $app.innerHTML = `<div class="wrap" style="max-width:none"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
+    <div class="t1" style="margin-top:6px">Planilha de certificados</div><div class="t2">${esc(S.meta.ultima_atualizacao || '')}</div>
+    <div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="xlsx">Baixar planilha (.xlsx)</button></div></header>
+  <div class="card"><div class="tablewrap"><table class="pl"><thead><tr><th>Tripulante</th>${cols.map(c => `<th title="${esc(c.certificado)}">${esc(c.certificado.slice(0, 40))}</th>`).join('')}</tr></thead>
+  <tbody>${S.trip.map(t => `<tr><td>${esc(t.cargo)} ${esc(t.nome.split(' ')[0])} ${esc(t.nome.split(' ').slice(-1)[0])}</td>${cols.map(col => { const c = S.cert.find(x => x.tripulante_id === t.id && x.coluna === col.coluna); const s = situacao(c, col); return `<td class="${s.cls}">${esc(s.txt)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>
+  <div class="legend" style="margin-top:10px"><span><i style="background:#FDECEC"></i>Vencido</span><span><i style="background:#FFF1D6"></i>Vence em até 90 dias</span><span><i style="background:#E9F5E1"></i>Em dia</span></div></div>`;
+  document.getElementById('xlsx').onclick = async () => {
+    const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+    const aoa = [[S.meta.ultima_atualizacao || ''], ['Função', 'Nome', ...cols.map(c => c.certificado)]];
+    for (const t of S.trip) aoa.push([t.cargo, t.nome, ...cols.map(col => S.cert.find(x => x.tripulante_id === t.id && x.coluna === col.coluna)?.valor || '')]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Controle Geral');
+    XLSX.writeFile(wb, `Controle de Certificados - Turma B - ${R.br(R.hoje()).replace(/\//g, '.')}.xlsx`);
+  };
+}
+async function telaVencendo() {
+  if (!S.cols.length) await carregarCert();
+  const blocos = S.trip.map(t => {
+    const itens = certsDe(t.id).map(c => ({ c, col: S.cols.find(x => x.coluna === c.coluna) })).map(x => ({ ...x, s: situacao(x.c, x.col) })).filter(x => x.s.cls === 'v' || x.s.cls === 'a').sort((a, b) => a.s.dias - b.s.dias);
+    return itens.length ? `<div class="cap">${esc(t.cargo)} ${esc(t.nome.toUpperCase())}</div><div class="card" style="margin-top:0">${itens.map(x => `<div class="item"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(x.col?.certificado || x.c.certificado)}</div></div><span class="pill ${x.s.cls}">${x.s.cls === 'v' ? 'venceu ' : 'vence '}${esc(x.s.txt)}</span></div>`).join('')}</div>` : '';
+  }).join('');
+  $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a><div class="t1" style="margin-top:6px">Vencidos e a vencer em 3 meses</div><div class="t2">Gerado em ${R.br(R.hoje())}</div>
+  <div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="copiar">Copiar lista</button></div></header>${blocos || '<div class="vazio">Nenhum certificado vencido ou a vencer. 🎉</div>'}<div style="height:16px"></div></div>`;
+  document.getElementById('copiar').onclick = () => {
+    const txt = [...$app.querySelectorAll('.cap')].map(cap => cap.textContent + '\n' + [...cap.nextElementSibling.querySelectorAll('.item')].map(i => '- ' + i.querySelector('.a').textContent + ': ' + i.querySelector('.pill').textContent).join('\n')).join('\n\n');
+    navigator.clipboard.writeText(txt).then(() => toast('Lista copiada'));
+  };
+}
+
+// ---------- Tripulantes ----------
+async function telaTripulantes() {
+  await carregarCert();
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Tripulantes</div><div class="t2">Marque quem está a bordo: isso define quem entra nos formulários</div></header>
+  <div class="card">${S.trip.map(t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''}</div></div><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`).join('')}</div><div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await sb.from('tripulantes').update({ a_bordo: cb.checked }).eq('id', cb.dataset.t); toast(error ? error.message : 'Salvo'); });
+}
+
+// ---------- Mais ----------
+function telaMais() {
+  const { occ } = ocorrenciasRelevantes();
+  const h = R.hoje();
+  const pend = occ.filter(o => !o.feito && o.data <= h).length;
+  const T = (ic, nm, href, tag = '', cls = '') => `<a class="tile ${href ? '' : 'soon'}" ${href ? `href="${href}"` : ''} data-soon="${href ? '' : nm}">${tag ? `<span class="tag ${cls}">${tag}</span>` : ''}<span class="ic">${ic}</span><span class="nm">${nm}</span></a>`;
+  const g = (t, items) => `<div class="cap">${t}</div><div class="grid4">${items.join('')}</div>`;
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
+  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Caderno e passagem'), T('🛒', 'Lista de compras'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
+  ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
+  ${g('NAVIO', [T('📜', 'Certificados do barco'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões Unisea')])}
+  ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('📍', 'Distância até terra'), T('🌊', 'Maré')])}
+  ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
+  ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
+  <div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-soon]').forEach(a => { if (a.dataset.soon) a.onclick = () => toast(a.dataset.soon + ': chega nas próximas versões'); });
+}
+
+// ---------- Ajustes ----------
+async function telaAjustes() {
+  const cfg = S.cfg;
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Ajustes</div><div class="t2">${esc(S.email || '')}</div></header>
+  <div class="cap">NOTIFICAÇÕES NO IPHONE</div>
+  <div class="card pad"><div class="muted" style="margin-bottom:10px">Funciona com o app instalado na Tela de Início (Safari → Compartilhar → Adicionar à Tela de Início) e aberto por esse ícone.</div><button class="btn full" id="push">Ativar notificações</button></div>
+  <div class="cap">BODI</div>
+  <div class="card"><div class="form"><label>Link do Google Forms</label><input id="bodi" value="${esc(cfg.bodi_link || '')}" placeholder="https://forms.gle/..."><button class="btn" id="sbodi">Salvar link</button></div></div>
+  <div class="cap">MNC DA SEMANA (1791) · SEMANAS 1 A 4</div>
+  <div class="card"><div class="form">${[0, 1, 2, 3].map(i => `<input class="mnc" value="${esc((cfg.mnc_rotacao || [])[i] || '')}" placeholder="Semana ${i + 1}">`).join('')}<button class="btn" id="smnc">Salvar</button></div></div>
+  <div class="cap">AJUSTAR UM EMBARQUE (ATRASO, ADIANTAMENTO, DOBRA)</div>
+  <div class="card"><div class="form"><label>Embarque</label><input type="date" id="ei"><label>Desembarque</label><input type="date" id="ef"><input id="eo" placeholder="Observação (opcional)"><button class="btn" id="semb">Salvar ajuste</button>
+  ${S.ajustes.map(a => `<div class="muted">${R.br(R.d(a.inicio))} → ${R.br(R.d(a.fim))} ${esc(a.obs || '')} <button class="link" data-del="${a.id}">remover</button></div>`).join('')}</div></div>
+  <div class="cap">PACOTE INICIAL (TRIPULANTES, PLANILHA E ASSINATURAS)</div>
+  <div class="card"><div class="form"><div class="muted">Escolha o arquivo pacote-inicial.zip que o Claude te mandou. Pode importar de novo quando houver atualização.</div><input type="file" id="pac" accept=".zip" style="height:auto;padding:10px"><button class="btn" id="imp">Importar</button><div id="log" class="muted"></div></div></div>
+  <div class="cap">ROTINAS</div>
+  <div class="card pad"><div class="muted" style="margin-bottom:10px">Use ao começar a usar o app no meio de um embarque: marca como feito tudo que tinha data antes de hoje.</div><button class="btn ghost full" id="passadas">Marcar rotinas anteriores a hoje como feitas</button></div>
+  <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
+  const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
+  document.getElementById('sbodi').onclick = () => salvarCfg('bodi_link', document.getElementById('bodi').value.trim());
+  document.getElementById('smnc').onclick = () => salvarCfg('mnc_rotacao', [...$app.querySelectorAll('.mnc')].map(i => i.value.trim()));
+  document.getElementById('semb').onclick = async () => {
+    const inicio = document.getElementById('ei').value, fim = document.getElementById('ef').value;
+    if (!inicio || !fim) return toast('Preencha as duas datas');
+    const { error } = await sb.from('embarques').insert({ inicio, fim, obs: document.getElementById('eo').value });
+    if (error) return toast(error.message); await carregarBase(); telaAjustes(); toast('Ajuste salvo');
+  };
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { await sb.from('embarques').delete().eq('id', b.dataset.del); await carregarBase(); telaAjustes(); });
+  document.getElementById('sair').onclick = sair;
+  document.getElementById('push').onclick = ativarPush;
+  document.getElementById('imp').onclick = importarPacote;
+  document.getElementById('passadas').onclick = async () => { try { const n = await marcarPassadas(); toast(n + ' rotinas marcadas'); } catch (e) { toast(e.message); } };
+}
+
+async function marcarPassadas() {
+  const { occ } = ocorrenciasRelevantes();
+  const h = R.hoje();
+  const linhas = occ.filter(o => o.data < h && !o.feito).map(o => ({ rotina_id: o.id, data_ref: R.iso(o.data) }));
+  if (!linhas.length) return 0;
+  const { error } = await sb.from('rotinas_feitas').upsert(linhas, { onConflict: 'rotina_id,data_ref' });
+  if (error) throw error;
+  linhas.forEach(l => S.feitos.add(l.rotina_id + '@' + l.data_ref));
+  return linhas.length;
+}
+async function importarPacote() {
+  const f = document.getElementById('pac').files[0];
+  const log = m => document.getElementById('log').innerHTML += esc(m) + '<br>';
+  if (!f) return toast('Escolha o arquivo .zip');
+  const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
+  const zip = await JSZip.loadAsync(f);
+  const ler = async n => JSON.parse(await zip.file(n).async('string'));
+  try {
+    const trip = await ler('tripulantes.json');
+    let r = await sb.from('tripulantes').upsert(trip); if (r.error) throw r.error; log(`✓ ${trip.length} tripulantes`);
+    const cols = await ler('planilha_colunas.json');
+    r = await sb.from('planilha_colunas').upsert(cols); if (r.error) throw r.error; log(`✓ ${cols.length} colunas da planilha`);
+    const cert = await ler('certificados.json');
+    for (let i = 0; i < cert.length; i += 500) { r = await sb.from('certificados').upsert(cert.slice(i, i + 500), { onConflict: 'tripulante_id,coluna' }); if (r.error) throw r.error; }
+    log(`✓ ${cert.length} registros de certificados`);
+    const meta = await ler('planilha_meta.json');
+    r = await sb.from('planilha_meta').upsert(meta); if (r.error) throw r.error;
+    const ass = await ler('assinaturas.json');
+    let n = 0;
+    for (const a of ass) {
+      const blob = await zip.file('assinaturas/' + a.caminho).async('blob');
+      const up = await sb.storage.from('assinaturas').upload(a.caminho, blob, { upsert: true, contentType: 'image/png' });
+      if (up.error) throw up.error;
+      n++;
+    }
+    r = await sb.from('assinaturas').upsert(ass, { onConflict: 'tripulante_id,caminho' }); if (r.error) throw r.error;
+    log(`✓ ${n} assinaturas`);
+    const m = await marcarPassadas(); log(`✓ ${m} rotinas anteriores a hoje marcadas como feitas`);
+    toast('Pacote importado!');
+  } catch (e) { log('✕ ' + (e.message || e)); toast('Erro na importação'); }
+}
+
+function b64ToU8(b64) { const p = '='.repeat((4 - b64.length % 4) % 4); const s = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...s].map(c => c.charCodeAt(0))); }
+async function ativarPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast('Abra pelo ícone na Tela de Início para ativar');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Permissão negada');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
+    const j = sub.toJSON();
+    const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, sub: j }, { onConflict: 'endpoint' });
+    toast(error ? error.message : 'Notificações ativadas ✓');
+  } catch (e) { toast('Erro: ' + e.message); }
+}
+
+// ---------- início ----------
+async function iniciar() {
+  await carregarBase();
+  rotear();
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.papel = null; } });
+iniciar();

@@ -1,0 +1,7 @@
+requests
+openpyxl
+python-docx
+pdfplumber
+pypdf
+reportlab
+Pillow

@@ -1,0 +1,22 @@
+{
+ "name": "Controle de Certificados",
+ "short_name": "Certificados",
+ "start_url": "./bordo.html",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#C8102E",
+ "theme_color": "#C8102E",
+ "lang": "pt-BR",
+ "icons": [
+  {
+   "src": "icons/bordo-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icons/bordo-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}
