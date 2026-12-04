@@ -1,0 +1,74 @@
+-- =========================================================
+-- Serviços de bordo (programação diária, estadias, fotos)
+-- Cole no SQL Editor e clique em RUN (pode rodar de novo).
+-- =========================================================
+create table if not exists public.estadias (
+  id bigserial primary key,
+  tipo text not null check (tipo in ('Porto','Fundeio')),
+  local text,
+  inicio date not null,
+  fim date,
+  criado_em timestamptz default now()
+);
+alter table public.estadias enable row level security;
+drop policy if exists est_admin on public.estadias;
+create policy est_admin on public.estadias for all using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.servicos (
+  id bigserial primary key,
+  data date not null,
+  titulo text not null,
+  categoria text,
+  executor text not null default 'BRAM' check (executor in ('BRAM','Terceirizada')),
+  empresa text,
+  status text not null default 'programado' check (status in ('programado','andamento','concluido','cancelado')),
+  obs text,
+  grupo uuid,                      -- serviços criados juntos com "repetir"
+  criado_em timestamptz default now(),
+  atualizado_em timestamptz default now()
+);
+create index if not exists servicos_data on public.servicos (data);
+alter table public.servicos enable row level security;
+drop policy if exists serv_admin on public.servicos;
+create policy serv_admin on public.servicos for all using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.servico_fotos (
+  id bigserial primary key,
+  servico_id bigint not null references public.servicos(id) on delete cascade,
+  caminho text not null,
+  criado_em timestamptz default now()
+);
+alter table public.servico_fotos enable row level security;
+drop policy if exists sf_admin on public.servico_fotos;
+create policy sf_admin on public.servico_fotos for all using (public.is_admin()) with check (public.is_admin());
+
+insert into storage.buckets (id, name, public) values ('servicos','servicos', false)
+on conflict (id) do nothing;
+drop policy if exists st_servicos on storage.objects;
+create policy st_servicos on storage.objects for all
+  using (bucket_id = 'servicos' and public.is_admin())
+  with check (bucket_id = 'servicos' and public.is_admin());
+
+-- ---------- v1.6: situação "Fora de barra", itens automáticos e salvatagem ----------
+alter table public.estadias drop constraint if exists estadias_tipo_check;
+alter table public.estadias add constraint estadias_tipo_check check (tipo in ('Porto','Fundeio'));
+alter table public.servicos add column if not exists auto text;   -- 'limpeza' | 'carga' (criados pelo app)
+drop index if exists public.servicos_auto_dia;
+create unique index if not exists servicos_auto_unico on public.servicos (data, auto);  -- NULL não conflita
+
+-- Itens da planilha de segurança e salvatagem (vencimentos)
+create table if not exists public.itens_seguranca (
+  id bigserial primary key,
+  item text not null,
+  local text,
+  tipo text,
+  validade date,
+  obs text,
+  atualizado_em timestamptz default now()
+);
+alter table public.itens_seguranca enable row level security;
+drop policy if exists seg_admin on public.itens_seguranca;
+create policy seg_admin on public.itens_seguranca for all using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- v1.7: vencimentos da embarcação (resumo geral) + segurança e salvatagem ----------
+alter table public.itens_seguranca add column if not exists origem text not null default 'seguranca';  -- 'embarcacao' | 'seguranca'
