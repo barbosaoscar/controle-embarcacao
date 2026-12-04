@@ -159,3 +159,6 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .legenda-sit i{width:18px!important;height:18px!important;border-radius:5px!important;display:inline-flex!important;align-items:center;justify-content:center;vertical-align:middle!important}.legenda-sit i .ics{width:14px;height:14px}.legenda-sit span{display:inline-flex;align-items:center;gap:4px}
 .mdia{gap:1px}.mdia .ics{width:15px;height:15px}.pill .ics{width:13px;height:13px}
 .sit button{white-space:nowrap;font-size:12px;gap:4px;padding:0 4px}.sit .ics{width:16px;height:16px}
+
+.sit{grid-template-columns:repeat(2,1fr)!important}
+.form input[type=date]{min-width:0;-webkit-appearance:none;appearance:none;text-align:left}

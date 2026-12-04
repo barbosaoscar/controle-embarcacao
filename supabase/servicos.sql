@@ -72,3 +72,24 @@ create policy seg_admin on public.itens_seguranca for all using (public.is_admin
 
 -- ---------- v1.7: vencimentos da embarcação (resumo geral) + segurança e salvatagem ----------
 alter table public.itens_seguranca add column if not exists origem text not null default 'seguranca';  -- 'embarcacao' | 'seguranca'
+
+-- ---------- v1.9: situação por dia (fora de barra / fundeado / atracado) ----------
+-- Cada linha vale a partir daquele dia, até a próxima mudança.
+create table if not exists public.situacoes (
+  data date primary key,
+  tipo text not null check (tipo in ('fora','Fundeio','Porto')),
+  local text,
+  atualizado_em timestamptz default now()
+);
+alter table public.situacoes enable row level security;
+drop policy if exists sit_admin on public.situacoes;
+create policy sit_admin on public.situacoes for all using (public.is_admin()) with check (public.is_admin());
+-- traz o que já foi marcado na versão anterior
+insert into public.situacoes (data, tipo, local)
+  select inicio, tipo, local from public.estadias on conflict (data) do nothing;
+insert into public.situacoes (data, tipo)
+  select fim + 1, 'fora' from public.estadias where fim is not null on conflict (data) do nothing;
+
+-- ---------- v1.11: situação "Docagem" (também serve para fora de contrato) ----------
+alter table public.situacoes drop constraint if exists situacoes_tipo_check;
+alter table public.situacoes add constraint situacoes_tipo_check check (tipo in ('fora','Fundeio','Porto','Docagem'));
