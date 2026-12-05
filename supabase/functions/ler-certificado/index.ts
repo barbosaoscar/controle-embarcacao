@@ -1,0 +1,80 @@
+// Edge Function do Supabase: lê um certificado (PDF ou foto) com o Claude Haiku e devolve tripulante, tipo e datas.
+// A chave fica só no Supabase (Edge Functions → Secrets → ANTHROPIC_API_KEY). Nunca no app nem no GitHub.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const resp = (obj: unknown, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+function b64(buf: ArrayBuffer) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return resp('ok');
+  try {
+    const chave = Deno.env.get('ANTHROPIC_API_KEY');
+    if (!chave) return resp({ erro: 'ANTHROPIC_API_KEY não configurada no Supabase' }, 500);
+    const { caminho, tripulantes = [], colunas = [] } = await req.json();
+    if (!caminho || !String(caminho).startsWith('entrada/')) return resp({ erro: 'caminho inválido' }, 400);
+
+    // Baixa o arquivo com o login de quem chamou: as regras do Storage valem (só admin e bordo).
+    const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+      global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
+    });
+    const { data: arq, error } = await sb.storage.from('certificados').download(caminho);
+    if (error || !arq) return resp({ erro: 'Sem acesso ao arquivo' }, 403);
+    if (arq.size > 9 * 1024 * 1024) return resp({ erro: 'Arquivo maior que 9 MB' }, 413);
+
+    const tipo = arq.type || (caminho.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+    const dados = b64(await arq.arrayBuffer());
+    const bloco = tipo === 'application/pdf'
+      ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: dados } }
+      : { type: 'image', source: { type: 'base64', media_type: tipo, data: dados } };
+
+    const listaTrip = tripulantes.map((t: any) => `${t.id} | ${t.nome} | ${t.cargo}`).join('\n');
+    const listaCol = colunas.map((c: any) => `${c.coluna} | ${c.certificado} | ${c.grupo}`).join('\n');
+    const prompt = `Você lê certificados de tripulantes de uma embarcação offshore brasileira (STCW/DPC, NRs, ASO, cursos da empresa, documentos pessoais).
+Identifique no documento anexo o tripulante e o tipo de certificado, escolhendo nas listas abaixo.
+
+TRIPULANTES (id | nome | cargo):
+${listaTrip}
+
+CERTIFICADOS DA PLANILHA (coluna | nome | grupo):
+${listaCol}
+
+Responda SOMENTE com um JSON, sem texto antes ou depois:
+{"tripulante_id": id da lista ou null, "nome_no_documento": "nome como está escrito",
+ "coluna": coluna da lista ou null, "tipo_no_documento": "título do certificado como está escrito",
+ "numero": "número do certificado" ou null, "emissao": "AAAA-MM-DD" ou null, "validade": "AAAA-MM-DD" ou null,
+ "indeterminado": true se o documento diz que não vence ou validade indeterminada, senão false,
+ "confianca": "alta" | "media" | "baixa", "observacao": "algo que o Imediato deva conferir, em uma frase" ou null}
+Regras: datas brasileiras vêm como DD/MM/AAAA. Não invente validade que não está escrita no documento.
+Se o nome não bater com ninguém da lista, tripulante_id = null. Se o certificado não estiver na lista, coluna = null.`;
+
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
+        max_tokens: 700,
+        messages: [{ role: 'user', content: [bloco, { type: 'text', text: prompt }] }],
+      }),
+    });
+    const j = await r.json();
+    if (!r.ok) return resp({ erro: j?.error?.message || `IA respondeu ${r.status}` }, 502);
+    const texto = (j.content || []).map((c: any) => c.text || '').join('');
+    const m = texto.match(/\{[\s\S]*\}/);
+    if (!m) return resp({ erro: 'A IA não devolveu JSON', bruto: texto.slice(0, 300) }, 502);
+    return resp({ ...JSON.parse(m[0]), uso: j.usage });
+  } catch (e) {
+    return resp({ erro: String((e as Error)?.message || e) }, 500);
+  }
+});

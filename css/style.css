@@ -165,3 +165,10 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .ok-btn{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid #B9C3CE;background:#fff;color:#B9C3CE;font-size:18px;font-weight:700;line-height:1;cursor:pointer;margin-left:4px}
 .ok-btn:hover{border-color:#2F6B12;color:#2F6B12}
 .ok-btn.on{background:#2F6B12;border-color:#2F6B12;color:#fff}
+.drop{margin:14px;border:2px dashed #B9C3CE;border-radius:16px;background:#fff;padding:20px 14px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:4px;align-items:center;transition:.15s}
+.drop.on,.drop:hover{border-color:var(--navy);background:#EEF3F9}
+.fila .form{padding:14px}
+.aviso{background:#FFF1D6;color:#8A5A00;border-radius:8px;padding:8px 10px;font-size:13px}
+.spin{width:20px;height:20px;border:3px solid #D5DAE0;border-top-color:var(--navy);border-radius:50%;animation:gira .8s linear infinite;flex:none}
+@keyframes gira{to{transform:rotate(360deg)}}
+.fila input[type=date]{width:100%;min-width:0}

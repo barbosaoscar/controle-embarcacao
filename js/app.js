@@ -5,6 +5,7 @@ import * as T from './tempo.js';
 import * as SV from './servicos.js';
 import * as NV from './navio.js';
 import * as MN from './manuais.js';
+import * as TC from './tripcerts.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -14,6 +15,7 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
 const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
+queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
 queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
@@ -433,22 +435,34 @@ async function telaCertificados() {
       <a class="btn sm" style="flex:1.3;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#vencendo">Vencidos e a vencer</a>
     </div>
   </header>
+  ${TC.htmlDrop()}
+  <div class="cap">Tripulação</div>
   <div class="card">${S.trip.map(t => { const r = resumo(t.id); return `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">${certsDe(t.id).filter(c => c.valor && c.valor !== '-').length} registros</div></div>${r.v ? `<span class="pill v">${r.v} vencido${r.v > 1 ? 's' : ''}</span>` : ''}${r.a ? `<span class="pill a">${r.a} a vencer</span>` : ''}${!r.v && !r.a ? '<span class="pill o">em dia</span>' : ''}</a>`; }).join('')}</div>
-  <div class="muted" style="margin:12px 18px">Leitura automática de PDFs novos: chega na próxima versão.</div>
   <div style="height:16px"></div></div>`;
   const s = document.getElementById('sair'); if (s) s.onclick = sair;
+  TC.ligarDrop();
 }
 const telaBordo = telaCertificados;
 async function telaTripulante(id) {
   if (!S.trip.length) await carregarCert();
   const t = S.trip.find(x => x.id === id);
   if (!t) { location.hash = 'certificados'; return; }
+  const vers = await TC.versoes(id);
   const linhas = S.cols.map(col => ({ col, c: S.cert.find(c => c.tripulante_id === id && c.coluna === col.coluna) })).filter(x => x.c && x.c.valor && x.c.valor !== '-');
   const ordem = { v: 0, a: 1, o: 2, '': 3 };
   linhas.sort((a, b) => ordem[situacao(a.c, a.col).cls] - ordem[situacao(b.c, b.col).cls]);
+  const antigas = vers.filter(v => !v.atual);
+  const nPdf = vers.filter(v => v.atual).length;
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
-    <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''}</div></header>
-  <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div><span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div><div style="height:16px"></div></div>`;
+    <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''} · ${nPdf} PDF(s) guardado(s)</div>
+    ${nPdf ? `<div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:${S.papel === 'bordo' ? 'var(--red)' : 'var(--navy)'}" id="zip">Baixar todos os PDFs (.zip)</button></div>` : ''}</header>
+  ${TC.htmlDrop(id)}
+  <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
+  ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
+  <div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.abrirArquivo(b.dataset.pdf));
+  const z = document.getElementById('zip'); if (z) z.onclick = () => TC.baixarTodos(t);
+  TC.ligarDrop();
 }
 async function telaPlanilha() {
   if (!S.cols.length) await carregarCert();

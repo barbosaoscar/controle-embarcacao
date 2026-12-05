@@ -121,3 +121,36 @@ create table if not exists public.manuais (
 alter table public.manuais enable row level security;
 drop policy if exists manuais_admin on public.manuais;
 create policy manuais_admin on public.manuais for all using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- v1.15: PDFs dos certificados da tripulação ----------
+-- Arquivos ficam no bucket privado 'certificados': entrada/<arquivo> enquanto é lido, depois <tripulante>/<coluna>/<arquivo>.
+create table if not exists public.cert_arquivos (
+  id bigserial primary key,
+  tripulante_id text not null references public.tripulantes(id) on delete cascade,
+  coluna text not null,
+  caminho text not null,
+  nome_original text,
+  emissao date,
+  validade date,
+  numero text,
+  atual boolean default true,
+  enviado_por text,
+  criado_em timestamptz default now()
+);
+create index if not exists cert_arquivos_trip on public.cert_arquivos (tripulante_id, coluna);
+alter table public.cert_arquivos enable row level security;
+drop policy if exists ca_ler on public.cert_arquivos;
+create policy ca_ler on public.cert_arquivos for select using (public.is_bordo());
+drop policy if exists ca_gravar on public.cert_arquivos;
+create policy ca_gravar on public.cert_arquivos for insert with check (public.is_bordo());
+drop policy if exists ca_alterar on public.cert_arquivos;
+create policy ca_alterar on public.cert_arquivos for update using (public.is_bordo());
+-- Versões antigas do Oscar nunca são apagadas pelo app; as dos outros são substituídas.
+drop policy if exists ca_apagar on public.cert_arquivos;
+create policy ca_apagar on public.cert_arquivos for delete
+  using (public.is_admin() or (public.is_bordo() and tripulante_id <> 'oscar-barbosa-dos-santos-neto'));
+
+drop policy if exists st_cert_apagar on storage.objects;
+create policy st_cert_apagar on storage.objects for delete
+  using (bucket_id = 'certificados' and (public.is_admin()
+         or (public.is_bordo() and name not like 'oscar-barbosa-dos-santos-neto/%')));
