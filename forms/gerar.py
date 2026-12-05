@@ -223,10 +223,66 @@ def f2085(ctx, tmp):
     return res
 
 
-FORMS = {'4425': f4425, '6302': f6302, '1791': f1791, '2085': f2085}
+PRAGAS_PADRAO = dict(acompanhou='Oscar Barbosa', funcao='IMT', empresa='Rachadel Group',
+                     produtos='Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais='Conforme abaixo',
+                     aplicacao='2026-12-01', proxima='2027-06-01', aplicador='Adler Gomes de Menezes')
+_PRAGAS_MODELO = dict(acompanhou='Vivian Valença', funcao='IMT', empresa='Rachadel Group',
+                      produtos='Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais='Conforme abaixo',
+                      aplicacao='05/02/26', proxima='05/08/26', aplicador='Adler Gomes de Menezes')
 
 
-def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc, saida, data_doc=None, codigos=None, ajustes=None):
+def trocar_runs(par, antigo, novo):
+    """Troca um texto que pode estar quebrado em vários runs, mantendo a formatação do primeiro."""
+    runs = par.runs
+    for i in range(len(runs)):
+        if not runs[i].text or not antigo.startswith(runs[i].text):
+            continue
+        acc, j = '', i
+        while j < len(runs) and len(acc) < len(antigo):
+            acc += runs[j].text
+            j += 1
+        if acc == antigo:
+            runs[i].text = novo
+            for r in runs[i + 1:j]:
+                r.text = ''
+            return True
+    return False
+
+
+def f2231(ctx, tmp):
+    info = {**PRAGAS_PADRAO, **(ctx.get('pragas') or {})}
+    d = docx.Document(os.path.join(MODELOS, '2231.docx'))
+    dd = br(ctx['data_doc'])
+    for row in d.tables[0].rows[3:]:
+        cel = row.cells[1]
+        for par in cel.paragraphs:
+            rs = [r for r in par.runs if r.text]
+            if rs:
+                rs[0].text = dd
+                for r in rs[1:]:
+                    r.text = ''
+    curta = lambda iso: dt.date.fromisoformat(iso).strftime('%d/%m/%y') if iso and len(iso) == 10 and iso[4] == '-' else (iso or '')
+    vals = {**info, 'aplicacao': curta(info['aplicacao']), 'proxima': curta(info['proxima'])}
+    pars = d.tables[1].rows[1].cells[0].paragraphs
+    for k, antigo in _PRAGAS_MODELO.items():
+        if not any(trocar_runs(p, antigo, vals[k]) for p in pars):
+            raise ValueError(f'campo {k} não encontrado no modelo 2231')
+    p = os.path.join(tmp, 'doc2231.docx')
+    d.save(p)
+    base = soffice_pdf(p, tmp)
+    out = os.path.join(ctx['saida'], f"Planilha de Controle e Monitoramento de Pragas e Vetores {br(ctx['data_doc'], '.')}.pdf")
+    ultima = achar(base, 'Cozinha')
+    oscar = ctx['por_nome']('Oscar Barbosa') or ctx['imt']
+    itens = [(ultima[-1][0], 380, ultima[-1][4] + 60, 46, ctx['sig'](oscar, 'assinatura_carimbo'))] if ultima else []
+    carimbar(base, out, itens)
+    return [('2231', 'Pragas e Vetores (quinzenal)', out)]
+
+
+FORMS = {'4425': f4425, '6302': f6302, '1791': f1791, '2085': f2085, '2231': f2231}
+QUINZENAIS = {'2231': (1, 3)}  # semanas do embarque em que o formulário sai
+
+
+def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc, saida, data_doc=None, codigos=None, ajustes=None, pragas=None):
     """sexta: date da semana; datas: as sextas do embarque (date); tripulantes: lista de dicts a bordo."""
     os.makedirs(saida, exist_ok=True)
     k = [x.isoformat() for x in datas].index(sexta.isoformat()) + 1
@@ -264,7 +320,7 @@ def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc
                 return t
         return None
     ctx = dict(
-        semana=k, datas=datas, inicio=inicio, data_doc=data_doc or sexta, saida=saida, mnc=mnc, sig=sig, por_nome=por_nome,
+        semana=k, pragas=pragas, datas=datas, inicio=inicio, data_doc=data_doc or sexta, saida=saida, mnc=mnc, sig=sig, por_nome=por_nome,
         imt=next((t for t in a_bordo if t['cargo'] == 'IMT'), None),
         cmt=pid('cmt_id') or next((t for t in a_bordo if t['cargo'] == 'CMT'), None),
         mnc_trip=pid('mnc_id'),
@@ -273,7 +329,8 @@ def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc
         manipuladores=[by_id[i] for i in aj['manipuladores'] if i in by_id] if aj.get('manipuladores') else [t for t in a_bordo if t['cargo'] in ('CZA', 'TAA')],
     )
     feitos, erros = [], []
-    for cod in (codigos or FORMS):
+    lista = codigos or [c for c in FORMS if k in QUINZENAIS.get(c, (k,))]
+    for cod in lista:
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 feitos += FORMS[cod](ctx, tmp)

@@ -93,3 +93,31 @@ insert into public.situacoes (data, tipo)
 -- ---------- v1.11: situação "Docagem" (também serve para fora de contrato) ----------
 alter table public.situacoes drop constraint if exists situacoes_tipo_check;
 alter table public.situacoes add constraint situacoes_tipo_check check (tipo in ('fora','Fundeio','Porto','Docagem'));
+
+-- ---------- v1.13: certificados da embarcação importados do sistema da empresa ----------
+alter table public.itens_seguranca add column if not exists categoria text;
+alter table public.itens_seguranca add column if not exists emissor text;
+alter table public.itens_seguranca add column if not exists numero text;
+alter table public.itens_seguranca add column if not exists pasta text;
+alter table public.itens_seguranca add column if not exists emissao date;
+
+-- ---------- v1.13: resumo de manuais e procedimentos (revisões Unisea) ----------
+create table if not exists public.manuais (
+  doc_no text primary key,
+  nome text,
+  secao text,
+  tipo text,
+  rev text,
+  data_rev date,
+  dono text,
+  aplica text,
+  status text,
+  rev_ant text,
+  data_ant date,
+  mudou_em date,
+  novo boolean default false,
+  acompanhar boolean default false
+);
+alter table public.manuais enable row level security;
+drop policy if exists manuais_admin on public.manuais;
+create policy manuais_admin on public.manuais for all using (public.is_admin()) with check (public.is_admin());

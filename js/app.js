@@ -3,6 +3,8 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY, EMAIL_BORDO } from '
 import * as R from './rotinas.js';
 import * as T from './tempo.js';
 import * as SV from './servicos.js';
+import * as NV from './navio.js';
+import * as MN from './manuais.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -11,6 +13,9 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
+const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
+queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
+queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
 queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
@@ -100,9 +105,9 @@ async function rotear() {
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, manuais: MN.telaManuais };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -323,7 +328,7 @@ function telaEscala() {
 }
 
 // ---------- Formulários ----------
-const NOMES_FORM = { '4425': 'Camarotes e Compartimentos', '6302': 'Rotinas do Serviço de Alimentação', '1791': 'Peação e Elevação de Carga', '2085': 'Saúde do Manipulador' };
+const NOMES_FORM = { '4425': 'Camarotes e Compartimentos', '6302': 'Rotinas do Serviço de Alimentação', '1791': 'Peação e Elevação de Carga', '2085': 'Saúde do Manipulador', '2231': 'Pragas e Vetores (quinzenal)' };
 async function urlAssinada(caminho) {
   const { data, error } = await sb.storage.from('formularios').createSignedUrl(caminho, 600);
   if (error) throw error; return data.signedUrl;
@@ -354,7 +359,7 @@ function painelAjuste(s, sem) {
     <div class="form" data-painel="${k}" data-sem="${sem}">
       <label>Data no documento</label><input type="date" name="data" value="${k}">
       <label>Formulários</label>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:14px">${['4425', '6302', '1791', '2085'].map(c => `<label style="color:var(--txt);font-weight:500"><input type="checkbox" name="cod" value="${c}" checked style="width:auto;height:auto"> ${c}</label>`).join('')}</div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:14px">${['4425', '6302', '1791', '2085', '2231'].map(c => `<label style="color:var(--txt);font-weight:500"><input type="checkbox" name="cod" value="${c}" ${c !== '2231' || [1, 3].includes(sem) ? 'checked' : ''} style="width:auto;height:auto"> ${c}</label>`).join('')}</div>
       <label>Comandante (1791)</label><select name="cmt_id">${opcoes(porCargo('CMT'), (bordo.find(t => t.cargo === 'CMT') || {}).id)}</select>
       <label>MNC da semana (1791)</label><select name="mnc_id">${opcoes(porCargo('MNC'), mncSel)}</select>
       <label>TAA do refeitório (4425)</label><select name="taa_refeitorio_id">${opcoes(taas, taaPad('alu'))}</select>
@@ -390,7 +395,7 @@ async function telaFormularios() {
       ${painelAjuste(s, i + 1)}
     </div>`;
   }).join('');
-  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Formulários semanais</div><div class="t2">Embarque ${R.br(atual.inicio, false)} a ${R.br(atual.fim, false)} · 4425, 6302, 1791 e 2085</div></header>${abas}${blocos}<div style="height:16px"></div></div>`;
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Formulários semanais</div><div class="t2">Embarque ${R.br(atual.inicio, false)} a ${R.br(atual.fim, false)} · 4425, 6302, 1791 e 2085 toda semana · 2231 nas semanas 1 e 3</div></header>${abas}${blocos}<div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-sem-aba]').forEach(b => b.onclick = () => { S.semForm = +b.dataset.semAba; telaFormularios(); });
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); w.location = await urlAssinada(b.dataset.pdf); });
   $app.querySelectorAll('[data-zip]').forEach(b => b.onclick = () => baixarZip(S.forms.filter(f => f.data_ref === b.dataset.zip && f.status === 'pronto' && f.arquivo), `Formularios ${R.br(R.d(b.dataset.zip)).replace(/\//g, '.')}.zip`));
@@ -482,7 +487,7 @@ async function servicosIndicados() {
   const { data } = await sb.from('itens_seguranca').select('*').lte('validade', R.iso(R.addDias(h, 90))).order('validade');
   return (data || []).map(i => {
     const dt = R.d(i.validade);
-    return { titulo: `${i.item}${i.local ? ' (' + i.local + ')' : ''}`, origem: (i.origem === 'embarcacao' ? 'Certificado da embarcação' : 'Segurança e salvatagem') + (i.tipo ? ' · ' + i.tipo : ''), validade: dt, dias: R.difDias(h, dt), executor: 'Terceirizada' };
+    return { titulo: i.origem === 'embarcacao' ? NV.nomeCurto(i.item) : `${i.item}${i.local ? ' (' + i.local + ')' : ''}`, origem: (i.origem === 'embarcacao' ? 'Certificado da embarcação' : 'Segurança e salvatagem') + (i.tipo ? ' · ' + i.tipo : ''), validade: dt, dias: R.difDias(h, dt), executor: 'Terceirizada' };
   });
 }
 
@@ -504,7 +509,7 @@ function telaMais() {
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
   ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Caderno e passagem'), T('🛒', 'Lista de compras'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
-  ${g('NAVIO', [T('📜', 'Certificados do barco'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões Unisea')])}
+  ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais')])}
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
@@ -525,12 +530,19 @@ async function telaAjustes() {
   <div class="cap">AJUSTAR UM EMBARQUE (ATRASO, ADIANTAMENTO, DOBRA)</div>
   <div class="card"><div class="form"><label>Embarque</label><input type="date" id="ei"><label>Desembarque</label><input type="date" id="ef"><input id="eo" placeholder="Observação (opcional)"><button class="btn" id="semb">Salvar ajuste</button>
   ${S.ajustes.map(a => `<div class="muted">${R.br(R.d(a.inicio))} → ${R.br(R.d(a.fim))} ${esc(a.obs || '')} <button class="link" data-del="${a.id}">remover</button></div>`).join('')}</div></div>
+  <div class="cap">PRAGAS E VETORES (2231) · DADOS DO CERTIFICADO</div>
+  <div class="card"><div class="form"><div class="muted">Atualize a cada nova aplicação. O responsável pela vistoria é sempre você, nas sextas das semanas 1 e 3.</div>
+  ${(() => { const pg = { acompanhou: 'Oscar Barbosa', funcao: 'IMT', empresa: 'Rachadel Group', produtos: 'Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais: 'Conforme abaixo', aplicacao: '2026-12-01', proxima: '2027-06-01', aplicador: 'Adler Gomes de Menezes', ...(cfg.pragas_cert || {}) };
+    const c = (k, t, tp = 'text') => `<label>${t}</label><input class="pg" data-k="${k}" type="${tp}" value="${esc(pg[k])}">`;
+    return c('acompanhou', 'Responsável por acompanhar o serviço') + c('funcao', 'Função') + c('empresa', 'Empresa terceirizada') + c('produtos', 'Produtos utilizados') + c('locais', 'Locais aplicados') + c('aplicacao', 'Data da aplicação', 'date') + c('proxima', 'Próxima aplicação', 'date') + c('aplicador', 'Responsável pela aplicação'); })()}
+  <button class="btn" id="spg">Salvar dados do certificado</button></div></div>
   <div class="cap">PACOTE INICIAL (TRIPULANTES, PLANILHA E ASSINATURAS)</div>
   <div class="card"><div class="form"><div class="muted">Escolha o arquivo pacote-inicial.zip que o Claude te mandou. Pode importar de novo quando houver atualização.</div><input type="file" id="pac" accept=".zip" style="height:auto;padding:10px"><button class="btn" id="imp">Importar</button><div id="log" class="muted"></div></div></div>
   <div class="cap">ROTINAS</div>
   <div class="card pad"><div class="muted" style="margin-bottom:10px">Use ao começar a usar o app no meio de um embarque: marca como feito tudo que tinha data antes de hoje.</div><button class="btn ghost full" id="passadas">Marcar rotinas anteriores a hoje como feitas</button></div>
   <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
   const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
+  document.getElementById('spg').onclick = () => salvarCfg('pragas_cert', Object.fromEntries([...$app.querySelectorAll('.pg')].map(i => [i.dataset.k, i.value.trim()])));
   document.getElementById('sbodi').onclick = () => salvarCfg('bodi_link', document.getElementById('bodi').value.trim());
   document.getElementById('smnc').onclick = () => salvarCfg('mnc_rotacao', [...$app.querySelectorAll('.mnc')].map(i => i.value.trim()));
   document.getElementById('semb').onclick = async () => {

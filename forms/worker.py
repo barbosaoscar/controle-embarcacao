@@ -123,7 +123,8 @@ def main():
         sx = sextas(*atual)
         saida = tempfile.mkdtemp()
         feitos, erros = gerar(sexta, atual[0], sx, tripulantes, assinaturas, pasta, cfg.get('mnc_rotacao', []), saida, data_doc,
-                              codigos=ped.get('codigos') or None, ajustes=ped.get('ajustes') or None)
+                              codigos=ped.get('codigos') or None, ajustes=ped.get('ajustes') or None,
+                              pragas=cfg.get('pragas_cert'))
         if feitos:
             cods = sorted({f[0] for f in feitos})
             delete('formularios', f"data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null&codigo=in.({','.join(cods)})")
