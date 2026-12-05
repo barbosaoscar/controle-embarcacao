@@ -162,3 +162,6 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 
 .sit{grid-template-columns:repeat(2,1fr)!important}
 .form input[type=date]{min-width:0;-webkit-appearance:none;appearance:none;text-align:left}
+.ok-btn{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid #B9C3CE;background:#fff;color:#B9C3CE;font-size:18px;font-weight:700;line-height:1;cursor:pointer;margin-left:4px}
+.ok-btn:hover{border-color:#2F6B12;color:#2F6B12}
+.ok-btn.on{background:#2F6B12;border-color:#2F6B12;color:#fff}

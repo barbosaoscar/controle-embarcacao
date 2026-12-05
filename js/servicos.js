@@ -150,7 +150,7 @@ export async function telaServicos() {
     ${V.servicos.map(s => `<a class="item" style="text-decoration:none;color:inherit" href="#servico/${s.id}">
       <span class="dot" style="background:${ST[s.status].cor}"></span>
       <div class="tx"><div class="a" style="${s.status === 'cancelado' ? 'text-decoration:line-through;color:#8A95A3' : ''}">${esc(s.titulo)}</div>
-      <div class="b">${esc(s.categoria || '')}${s.categoria ? ' · ' : ''}${esc(quem(s))}${s.servico_fotos?.length ? ' · 📷 ' + s.servico_fotos.length : ''}</div></div>${pill(s.status)}</a>`).join('') || '<div class="vazio">Nenhum serviço neste dia.</div>'}
+      <div class="b">${esc(s.categoria || '')}${s.categoria ? ' · ' : ''}${esc(quem(s))}${s.servico_fotos?.length ? ' · 📷 ' + s.servico_fotos.length : ''}</div></div>${pill(s.status)}${s.status !== 'cancelado' ? `<button class="ok-btn ${s.status === 'concluido' ? 'on' : ''}" data-ok="${s.id}" title="${s.status === 'concluido' ? 'Desfazer conclusão' : 'Marcar como concluído'}" aria-label="Concluir">✓</button>` : ''}</a>`).join('') || '<div class="vazio">Nenhum serviço neste dia.</div>'}
     <div class="item" style="gap:8px;flex-wrap:wrap"><a class="btn red sm" href="#servico/novo">+ Serviço</a>
       ${pendOntem.length ? `<button class="btn ghost sm" id="trazer">Trazer ${pendOntem.length} pendente(s) do dia anterior</button>` : ''}
       <a class="btn ghost sm" href="#ata">Ata do dia</a></div>
@@ -179,6 +179,15 @@ export async function telaServicos() {
   document.getElementById('ver-mes').onclick = () => { V.mesAberto = !V.mesAberto; telaServicos(); };
   C.app.querySelectorAll('[data-mdia]').forEach(b => b.onclick = () => { V.dia = b.dataset.mdia; telaServicos(); });
   const vi = document.getElementById('ver-ind'); if (vi) vi.onclick = () => { V.verTodosInd = true; telaServicos(); };
+  C.app.querySelectorAll('[data-ok]').forEach(b => b.onclick = async ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    const sv = V.servicos.find(x => String(x.id) === b.dataset.ok);
+    const novo = sv.status === 'concluido' ? 'programado' : 'concluido';
+    b.disabled = true;
+    const { error } = await C.sb.from('servicos').update({ status: novo }).eq('id', sv.id);
+    if (error) { b.disabled = false; return C.toast(error.message); }
+    C.toast(novo === 'concluido' ? 'Concluído ✓' : 'Voltou para programado'); telaServicos();
+  });
   C.app.querySelectorAll('[data-sit]').forEach(b => b.onclick = () => mudarSituacao(b.dataset.sit));
   C.app.querySelectorAll('[data-ind]').forEach(b => b.onclick = async () => {
     const x = indicados[+b.dataset.ind];
