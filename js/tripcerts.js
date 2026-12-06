@@ -10,6 +10,31 @@ const colsValidas = () => C.S.cols.filter(c => c.certificado && c.certificado.tr
 const ext = n => (n.match(/\.([a-z0-9]+)$/i)?.[1] || 'pdf').toLowerCase();
 const tipoMime = f => f.type || (ext(f.name) === 'pdf' ? 'application/pdf' : 'image/jpeg');
 
+// PDFs digitais têm texto: manda só o texto para a IA (bem mais barato). Escaneado ou foto vai como imagem.
+async function textoDoPdf(arquivo) {
+  try {
+    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    const doc = await pdfjs.getDocument({ data: await arquivo.arrayBuffer() }).promise;
+    let txt = '';
+    for (let i = 1; i <= Math.min(doc.numPages, 3); i++) {
+      const pg = await doc.getPage(i);
+      txt += (await pg.getTextContent()).items.map(it => it.str).join(' ') + '\n';
+    }
+    const letras = (txt.match(/[A-Za-zÀ-ú]/g) || []).length;
+    return letras >= 120 ? txt.slice(0, 6000) : null;
+  } catch { return null; }
+}
+
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !['dos', 'das', 'de', 'da', 'do'].includes(w));
+// Se a IA não achou o id, tenta pelo nome escrito no documento (pelo menos 2 nomes em comum)
+function acharTrip(nome) {
+  const n = norm(nome); if (n.length < 2) return '';
+  let melhor = '', pts = 1;
+  for (const t of C.S.trip) { const k = norm(t.nome).filter(w => n.includes(w)).length; if (k > pts) { pts = k; melhor = t.id; } }
+  return melhor;
+}
+
 export function htmlDrop(preTrip) {
   return `<div class="drop" id="drop" data-pre="${preTrip ? C.esc(preTrip) : ''}">
     <div style="font-size:26px">📄</div>
@@ -37,7 +62,7 @@ function htmlFila() {
     const semVal = col?.sem_validade;
     return `<div class="card fila" data-fq="${x.id}"><div class="form">
       <div style="display:flex;gap:8px;align-items:center"><div style="flex:1;font-weight:600;word-break:break-all">${esc(x.arquivo.name)}</div><button class="link" data-ver="${x.id}">Ver arquivo</button></div>
-      ${x.erro ? `<div class="aviso">${esc(x.erro)} Preencha à mão.</div>` : x.conf ? `<div class="muted">Leitura da IA: confiança <b>${esc(x.conf)}</b>${x.nomeDoc ? ` · nome no documento: ${esc(x.nomeDoc)}` : ''}${x.tipoDoc ? ` · ${esc(x.tipoDoc)}` : ''}</div>` : ''}
+      ${x.erro ? `<div class="aviso">${esc(x.erro)} Preencha à mão.</div>` : x.conf ? `<div class="muted">Leitura da IA${x.modo === 'texto' ? ' (pelo texto do PDF)' : x.modo === 'imagem' ? ' (pela imagem)' : ''}: confiança <b>${esc(x.conf)}</b>${x.nomeDoc ? ` · nome no documento: ${esc(x.nomeDoc)}` : ''}${x.tipoDoc ? ` · ${esc(x.tipoDoc)}` : ''}</div>` : ''}
       ${x.obs ? `<div class="aviso">${esc(x.obs)}</div>` : ''}
       <label>Tripulante</label><select data-k="trip">${opcoesTrip(f.trip)}</select>
       <label>Certificado</label><select data-k="col">${opcoesCol(f.col)}</select>
@@ -99,10 +124,9 @@ async function receber(arquivos, preTrip) {
     FILA.push(x);
   }
   redesenharFila();
-  // até 3 ao mesmo tempo
   const pend = FILA.filter(x => x.estado === 'enviando' && ok.includes(x.arquivo));
   const trab = async () => { while (pend.length) await ler(pend.shift(), preTrip); };
-  await Promise.all([trab(), trab(), trab()]);
+  await trab();   // um por vez: evita estourar o limite por minuto da conta nova da Anthropic
 }
 
 async function ler(x, preTrip) {
@@ -113,13 +137,16 @@ async function ler(x, preTrip) {
   if (up.error) { x.estado = 'pronto'; x.erro = 'Falha no envio: ' + up.error.message + '.'; x.caminho = null; return redesenharFila(); }
   x.estado = 'lendo'; redesenharFila();
   try {
+    const texto = tipoMime(x.arquivo) === 'application/pdf' ? await textoDoPdf(x.arquivo) : null;
+    x.modo = texto ? 'texto' : 'imagem';
     const { data, error } = await sb.functions.invoke('ler-certificado', { body: {
-      caminho: x.caminho,
+      caminho: x.caminho, texto,
       tripulantes: C.S.trip.map(t => ({ id: t.id, nome: t.nome, cargo: t.cargo })),
       colunas: colsValidas().map(c => ({ coluna: c.coluna, certificado: c.certificado, grupo: c.grupo })),
     } });
-    if (error || !data || data.erro) throw new Error(data?.erro || error?.message || 'sem resposta');
-    const trip = C.S.trip.some(t => t.id === data.tripulante_id) ? data.tripulante_id : '';
+    if (error) { let msg = error.message; try { const j = await error.context.json(); msg = j.erro || msg; } catch {} throw new Error(msg); }
+    if (!data || data.erro) throw new Error(data?.erro || 'sem resposta');
+    const trip = C.S.trip.some(t => t.id === data.tripulante_id) ? data.tripulante_id : acharTrip(data.nome_no_documento);
     x.f = { trip: trip || preTrip || '', col: colsValidas().some(c => c.coluna === data.coluna) ? data.coluna : '', emissao: data.emissao || '', validade: data.validade || '', indet: !!data.indeterminado, numero: data.numero || '' };
     x.conf = data.confianca; x.obs = data.observacao; x.nomeDoc = data.nome_no_documento; x.tipoDoc = data.tipo_no_documento;
     if (preTrip && trip && trip !== preTrip) x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || '');
@@ -145,7 +172,9 @@ async function salvar(x) {
       if (up.error) throw up.error;
     }
     const ref = f.validade || f.emissao || R.iso(R.hoje());
-    const destino = `${t.id}/${col.coluna}/${ref}_${Date.now().toString(36)}.${ext(x.arquivo.name)}`;
+    const legivel = caminhoPadrao({ coluna: col.coluna, validade: f.indet ? null : f.validade, atual: true, caminho: x.arquivo.name }, t).nome
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-. ()]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const destino = `${t.id}/${col.coluna}/${ref}_${Date.now().toString(36)} ${legivel}`;
     const mv = await sb.storage.from('certificados').move(x.caminho, destino);
     if (mv.error) throw mv.error;
     x.caminho = null;
@@ -187,25 +216,113 @@ export async function versoes(tripId) {
   return data || [];
 }
 
+// ---------- Padrão de pastas e nomes (o mesmo das pastas físicas) ----------
+// <CARGO> <Primeiro> <Último>/<Letra>) <Grupo>/<CARGO> <Primeiro> <Último> - <Certificado> - Val. dd.mm.aaaa.pdf
+const PASTA = { 'SISPAT/ PB': 'A) SISPAT - PETROBRAS', 'Vacinas/ASO': 'B) Vacinas - ASO', 'Certificados (1031 e 1034)': 'C) Certificados (1031 e 1034)',
+  'Certificados de DP/ BTC': 'D) Certificados de DP - BTC', 'Bram Academy / NRs': 'E) Bram Academy - NRs', 'Contratual': 'F) Outros', 'Outros:': 'F) Outros' };
+const limpa = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' - ').replace(/\s+-\s+-\s+/g, ' - ').replace(/\s+/g, ' ').trim().replace(/[\s-]+$/, '');
+export function nomeCurto(t) {
+  if (t.nome_curto) return `${t.cargo} ${t.nome_curto}`.trim();
+  const p = t.nome.trim().split(/\s+/), lig = ['da', 'de', 'do', 'dos', 'das', 'e'];
+  const seg = p.slice(1).find(w => !lig.includes(w.toLowerCase()));
+  return `${t.cargo} ${p[0]}${seg ? ' ' + seg : ''}`;
+}
+function tituloLimpo(v, t) {
+  let s = String(v.nome_original || v.caminho.split('/').pop()).replace(/\.(pdf|jpe?g|png)$/i, '').replace(/^[0-9a-f]{8}-/, '').replace(/_/g, ' ');
+  s = s.replace(/^\s*\d+\)\s*/, '').replace(/\s*-?\s*val\.?\s*[\d.:/]+\s*$/i, '').replace(/\s*\(\d+\)\s*$/, '');
+  const nomes = norm(t.nome);
+  const partes = s.split(/\s+-\s+/).filter(x => { const w = norm(x); return !(w.length && w.filter(y => nomes.includes(y)).length >= 1 && w.every(y => nomes.includes(y) || /^(imt|oqn|cmt|chm|scm|oqm|mnc|mnm|cza|taa|elt|on|om)$/.test(y))); });
+  return limpa(partes.join(' - ') || s);
+}
+export function caminhoPadrao(v, t) {
+  const col = C.S.cols.find(c => c.coluna === v.coluna);
+  const pessoa = nomeCurto(t);
+  let pasta, tipo;
+  if (col) { pasta = PASTA[col.grupo] || 'F) Outros'; tipo = limpa(col.certificado.replace(/\s*\(Validade[^)]*\)/i, '')); }
+  else { tipo = tituloLimpo(v, t); pasta = /petrobr|sispat|c[oó]digo de conduta|conflito de interesse|assedio|assédio|discrimina/i.test(tipo) ? 'A) SISPAT - PETROBRAS' : 'F) Outros'; }
+  if (!v.atual) pasta = 'Histórico (vencidos e substituídos)';
+  const val = v.validade ? ` - Val. ${C.R.br(C.R.d(v.validade)).replace(/\//g, '.')}` : '';
+  return { pasta: `${pessoa}/${pasta}`, nome: `${pessoa} - ${tipo.slice(0, 110)}${val}.${ext(v.caminho)}` };
+}
+
+async function juntarNoZip(zip, t, lista, log) {
+  const usados = {};
+  let n = 0;
+  for (const v of lista) {
+    const { data, error } = await C.sb.storage.from('certificados').download(v.caminho);
+    if (error) continue;
+    const { pasta, nome } = caminhoPadrao(v, t);
+    let k = `${pasta}/${nome}`;
+    if (usados[k]) k = k.replace(/(\.\w+)$/, ` (${++usados[k]})$1`); else usados[k] = 1;
+    zip.file(k, data);
+    if (log && ++n % 10 === 0) log(n);
+  }
+}
+function baixarBlob(blob, nome) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); }
+
 export async function baixarTodos(t) {
-  const { sb, toast, R } = C;
-  const lista = (await versoes(t.id)).filter(v => v.atual);
+  const { toast, R } = C;
+  const vers = await versoes(t.id);
+  const lista = t.id === OSCAR ? vers : vers.filter(v => v.atual);
   if (!lista.length) return toast('Nenhum PDF guardado para este tripulante');
-  toast(`Juntando ${lista.length} arquivo(s)…`);
+  toast(`Organizando ${lista.length} arquivo(s)…`);
   const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
   const zip = new JSZip();
-  const usados = {};
-  for (const v of lista) {
-    const { data, error } = await sb.storage.from('certificados').download(v.caminho);
-    if (error) continue;
-    const col = C.S.cols.find(c => c.coluna === v.coluna);
-    let nome = `${(col?.certificado || v.coluna).replace(/[\\/:*?"<>|]/g, '-').slice(0, 80)}.${ext(v.caminho)}`;
-    if (usados[nome]) nome = nome.replace(/(\.\w+)$/, ` (${++usados[nome]})$1`); else usados[nome] = 1;
-    zip.file(nome, data);
+  await juntarNoZip(zip, t, lista);
+  baixarBlob(await zip.generateAsync({ type: 'blob' }), `${nomeCurto(t)} - Certificados - ${R.br(R.hoje()).replace(/\//g, '.')}.zip`);
+}
+
+// Pasta de toda a tripulação ativa, uma pasta por tripulante (sem os seus históricos)
+export async function baixarTodosTripulantes(log) {
+  const { sb, R } = C;
+  const { data } = await sb.from('cert_arquivos').select('*').eq('atual', true);
+  const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
+  const zip = new JSZip();
+  for (const t of C.S.trip) {
+    const lista = (data || []).filter(v => v.tripulante_id === t.id);
+    if (!lista.length) continue;
+    log(`${nomeCurto(t)}: ${lista.length} arquivo(s)`);
+    await juntarNoZip(zip, t, lista);
   }
-  const blob = await zip.generateAsync({ type: 'blob' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `Certificados - ${t.cargo} ${t.nome} - ${R.br(R.hoje()).replace(/\//g, '.')}.zip`;
-  a.click();
+  log('Compactando…');
+  baixarBlob(await zip.generateAsync({ type: 'blob' }), `Certificados Turma B - ${R.br(R.hoje()).replace(/\//g, '.')}.zip`);
+}
+
+// Importa os pacotes "certificados-<tripulante>.zip" montados pelo Claude (PDFs já organizados, sem gastar IA).
+export async function importarPacotes(arquivos, log) {
+  const { sb, R } = C;
+  const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
+  const mime = n => /\.pdf$/i.test(n) ? 'application/pdf' : /\.png$/i.test(n) ? 'image/png' : 'image/jpeg';
+  let total = 0;
+  for (const f of arquivos) {
+    const zip = await JSZip.loadAsync(f);
+    const man = JSON.parse(await zip.file('manifest.json').async('string'));
+    const t = man.tripulante_id;
+    log(`${f.name}: ${man.itens.length} arquivo(s)…`);
+    const linhas = [];
+    let n = 0;
+    for (const it of man.itens) {
+      const dados = await zip.file(it.arquivo).async('blob');
+      const caminho = `${t}/${it.arquivo}`;
+      const up = await sb.storage.from('certificados').upload(caminho, dados, { contentType: mime(it.arquivo), upsert: true });
+      if (up.error) { log(`  erro em ${it.arquivo}: ${up.error.message}`); continue; }
+      linhas.push({ tripulante_id: t, coluna: it.coluna, caminho, nome_original: it.titulo, validade: it.validade, atual: it.atual, enviado_por: 'importação' });
+      if (++n % 10 === 0) log(`  ${n}/${man.itens.length}`);
+    }
+    await sb.from('cert_arquivos').delete().eq('tripulante_id', t).in('caminho', linhas.map(l => l.caminho));
+    for (let i = 0; i < linhas.length; i += 200) { const r = await sb.from('cert_arquivos').insert(linhas.slice(i, i + 200)); if (r.error) log('  ' + r.error.message); }
+    // liga o PDF atual a cada linha da planilha (e atualiza a validade se o arquivo for mais novo)
+    for (const l of linhas.filter(l => l.atual && l.coluna !== 'EXTRA')) {
+      const col = C.S.cols.find(c => c.coluna === l.coluna); if (!col) continue;
+      const atual = C.S.cert.find(c => c.tripulante_id === t && c.coluna === l.coluna);
+      const upd = { tripulante_id: t, coluna: l.coluna, grupo: col.grupo, certificado: col.certificado, arquivo: l.caminho, atualizado_em: new Date().toISOString() };
+      if (l.validade && !col.sem_validade && (!atual?.validade || l.validade > atual.validade)) { upd.validade = l.validade; upd.valor = R.br(R.d(l.validade)); }
+      else if (!atual) upd.valor = l.validade ? R.br(R.d(l.validade)) : 'Ok';
+      await sb.from('certificados').upsert(upd, { onConflict: 'tripulante_id,coluna' });
+    }
+    total += linhas.length;
+    log(`  ✓ ${linhas.length} guardado(s)`);
+  }
+  await C.carregarCert();
+  return total;
 }

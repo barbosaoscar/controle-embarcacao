@@ -172,3 +172,31 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .spin{width:20px;height:20px;border:3px solid #D5DAE0;border-top-color:var(--navy);border-radius:50%;animation:gira .8s linear infinite;flex:none}
 @keyframes gira{to{transform:rotate(360deg)}}
 .fila input[type=date]{width:100%;min-width:0}
+/* Capa da pasta física */
+.capa-barra{position:sticky;top:0;z-index:5;background:#fff;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #E2E6EB;font-weight:600;font-size:14px}
+.capas{background:#E9ECEF;padding:14px 0}
+.capa{background:#fff;width:210mm;min-height:297mm;margin:0 auto 14px;padding:12mm 13mm;box-sizing:border-box;font-family:Calibri,Arial,sans-serif;color:#111;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.capa-topo{text-align:center;border:1.5px solid #111;padding:8px 6px}
+.capa-barco{font-size:11px;letter-spacing:.25em;font-weight:700;color:#444}
+.capa-nome{font-size:22px;font-weight:800;margin-top:2px}
+.capa-sub{font-size:12px;color:#333}
+.capa-info{display:flex;border:1.5px solid #111;border-top:0}
+.capa-info>div{flex:1;padding:6px 8px;font-size:11px}
+.capa-info>div:first-child{border-right:1.5px solid #111;text-align:center}
+.capa-data{font-size:18px;font-weight:800}
+.capa-leg{line-height:1.6}.capa-leg b{display:block;text-align:center}
+.capa-leg span{display:inline-block;width:62px;text-align:center;margin-right:6px;font-weight:600}
+.capa-grupo{margin-top:10px;background:#B7C3D3;border:1.5px solid #111;text-align:center;font-weight:800;font-size:14px;padding:3px}
+.capa-t{width:100%;border-collapse:collapse;font-size:11px}
+.capa-t th{background:#F0F2F5;border:1px solid #111;padding:2px 4px}
+.capa-t td{border:1px solid #111;padding:2px 5px}
+.capa-t td.n{text-align:center;font-weight:700}.capa-t td.val{text-align:center;white-space:nowrap;color:#111}.capa-t td.val.cg{color:#006100}.capa-t td.val.ca{color:#9C5700}.capa-t td.val.cv{color:#9C0006}
+.cg{background:#C6EFCE;color:#006100}.ca{background:#FFEB9C;color:#9C5700}.cv{background:#FFC7CE;color:#9C0006}
+.capa-obs{border:1.5px solid #111;border-top:0;padding:6px 8px;font-size:11px;white-space:pre-line}
+@media print{
+  @page{size:A4;margin:0}
+  .capas{background:#fff;padding:0}
+  .capa{margin:0;box-shadow:none;page-break-after:always;break-after:page}
+  .capa:last-child{page-break-after:auto;break-after:auto}
+  .capa *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}

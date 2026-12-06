@@ -154,3 +154,14 @@ drop policy if exists st_cert_apagar on storage.objects;
 create policy st_cert_apagar on storage.objects for delete
   using (bucket_id = 'certificados' and (public.is_admin()
          or (public.is_bordo() and name not like 'oscar-barbosa-dos-santos-neto/%')));
+
+-- ---------- v1.19: nome curto do tripulante (padrão das pastas e arquivos: "CZA Gustavo Batista") ----------
+alter table public.tripulantes add column if not exists nome_curto text;
+create or replace view public.tripulantes_bordo as
+  select id, nome, cargo, categoria, turma, embarcacao, a_bordo, ativo, ordem,
+         case when cpf is null or length(cpf) < 4 then null
+              else '***.***.' || right(regexp_replace(cpf,'\D','','g'),5) end as cpf_mascarado,
+         nome_curto
+  from public.tripulantes
+  where public.is_bordo();
+grant select on public.tripulantes_bordo to authenticated;

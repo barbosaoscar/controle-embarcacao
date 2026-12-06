@@ -22,7 +22,7 @@ Deno.serve(async (req) => {
   try {
     const chave = Deno.env.get('ANTHROPIC_API_KEY');
     if (!chave) return resp({ erro: 'ANTHROPIC_API_KEY não configurada no Supabase' }, 500);
-    const { caminho, tripulantes = [], colunas = [] } = await req.json();
+    const { caminho, texto, tripulantes = [], colunas = [] } = await req.json();
     if (!caminho || !String(caminho).startsWith('entrada/')) return resp({ erro: 'caminho inválido' }, 400);
 
     // Baixa o arquivo com o login de quem chamou: as regras do Storage valem (só admin e bordo).
@@ -33,16 +33,22 @@ Deno.serve(async (req) => {
     if (error || !arq) return resp({ erro: 'Sem acesso ao arquivo' }, 403);
     if (arq.size > 9 * 1024 * 1024) return resp({ erro: 'Arquivo maior que 9 MB' }, 413);
 
-    const tipo = arq.type || (caminho.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
-    const dados = b64(await arq.arrayBuffer());
-    const bloco = tipo === 'application/pdf'
-      ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: dados } }
-      : { type: 'image', source: { type: 'base64', media_type: tipo, data: dados } };
+    // Econômico: se o app já extraiu o texto do PDF, manda só o texto. Senão, manda o arquivo (escaneado ou foto).
+    let bloco: any;
+    if (texto && String(texto).trim().length > 100) {
+      bloco = { type: 'text', text: 'TEXTO EXTRAÍDO DO CERTIFICADO:\n' + String(texto).slice(0, 6000) };
+    } else {
+      const tipo = arq.type || (caminho.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      const dados = b64(await arq.arrayBuffer());
+      bloco = tipo === 'application/pdf'
+        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: dados } }
+        : { type: 'image', source: { type: 'base64', media_type: tipo, data: dados } };
+    }
 
     const listaTrip = tripulantes.map((t: any) => `${t.id} | ${t.nome} | ${t.cargo}`).join('\n');
     const listaCol = colunas.map((c: any) => `${c.coluna} | ${c.certificado} | ${c.grupo}`).join('\n');
     const prompt = `Você lê certificados de tripulantes de uma embarcação offshore brasileira (STCW/DPC, NRs, ASO, cursos da empresa, documentos pessoais).
-Identifique no documento anexo o tripulante e o tipo de certificado, escolhendo nas listas abaixo.
+Identifique no documento (anexo ou texto extraído) o tripulante e o tipo de certificado, escolhendo nas listas abaixo.
 
 TRIPULANTES (id | nome | cargo):
 ${listaTrip}
@@ -59,17 +65,25 @@ Responda SOMENTE com um JSON, sem texto antes ou depois:
 Regras: datas brasileiras vêm como DD/MM/AAAA. Não invente validade que não está escrita no documento.
 Se o nome não bater com ninguém da lista, tripulante_id = null. Se o certificado não estiver na lista, coluna = null.`;
 
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
-        max_tokens: 700,
-        messages: [{ role: 'user', content: [bloco, { type: 'text', text: prompt }] }],
-      }),
+    const corpo = JSON.stringify({
+      model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
+      max_tokens: 700,
+      messages: [{ role: 'user', content: [bloco, { type: 'text', text: prompt }] }],
     });
-    const j = await r.json();
-    if (!r.ok) return resp({ erro: j?.error?.message || `IA respondeu ${r.status}` }, 502);
+    // Tenta de novo quando a Anthropic pede para esperar (limite por minuto) ou está sobrecarregada.
+    let r: Response | null = null, j: any = null;
+    for (let tent = 0; tent < 4; tent++) {
+      r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: corpo,
+      });
+      j = await r.json().catch(() => ({}));
+      if (r.ok || ![429, 500, 502, 503, 529].includes(r.status)) break;
+      const espera = Number(r.headers.get('retry-after')) || 5 * (tent + 1);
+      await new Promise((ok) => setTimeout(ok, Math.min(espera, 20) * 1000));
+    }
+    if (!r!.ok) return resp({ erro: `IA (${r!.status}): ${j?.error?.message || 'erro'}` }, 502);
     const texto = (j.content || []).map((c: any) => c.text || '').join('');
     const m = texto.match(/\{[\s\S]*\}/);
     if (!m) return resp({ erro: 'A IA não devolveu JSON', bruto: texto.slice(0, 300) }, 502);

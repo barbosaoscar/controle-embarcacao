@@ -6,6 +6,7 @@ import * as SV from './servicos.js';
 import * as NV from './navio.js';
 import * as MN from './manuais.js';
 import * as TC from './tripcerts.js';
+import * as CP from './capa.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -15,6 +16,7 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
 const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
+queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
@@ -72,7 +74,7 @@ async function carregarCert() {
     sb.from('planilha_colunas').select('*').order('ordem'),
     sb.from('planilha_meta').select('*'),
   ]);
-  S.trip = t.data || []; S.cert = c.data || []; S.cols = cols.data || [];
+  S.tripTodos = t.data || []; S.trip = S.tripTodos.filter(x => x.ativo !== false); S.cert = c.data || []; S.cols = cols.data || [];
   S.meta = Object.fromEntries((meta.data || []).map(r => [r.chave, r.valor]));
 }
 async function carregarForms(e) {
@@ -107,9 +109,9 @@ async function rotear() {
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, manuais: MN.telaManuais };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -434,6 +436,12 @@ async function telaCertificados() {
       <a class="btn sm" style="flex:1;background:#fff;color:${bordo ? 'var(--red)' : 'var(--navy)'}" href="#planilha">Ver planilha</a>
       <a class="btn sm" style="flex:1.3;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#vencendo">Vencidos e a vencer</a>
     </div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn sm" style="flex:1;background:transparent;border:1px solid rgba(255,255,255,.6)" id="pl-geral">Planilha geral (.xlsx)</button>
+      <a class="btn sm" style="flex:1;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#capa/todos">Capas das pastas</a>
+    </div>
+    <button class="btn sm" style="width:100%;margin-top:8px;background:transparent;border:1px solid rgba(255,255,255,.6)" id="zip-todos">Baixar pastas de todos (.zip organizado)</button>
+    <div id="zip-log" class="t2" style="margin-top:6px"></div>
   </header>
   ${TC.htmlDrop()}
   <div class="cap">Tripulação</div>
@@ -441,6 +449,11 @@ async function telaCertificados() {
   <div style="height:16px"></div></div>`;
   const s = document.getElementById('sair'); if (s) s.onclick = sair;
   TC.ligarDrop();
+  document.getElementById('zip-todos').onclick = async () => {
+    const lg = document.getElementById('zip-log'); const log = m => { lg.textContent = m; };
+    try { await TC.baixarTodosTripulantes(log); log('Pronto.'); } catch (e) { log('Erro: ' + (e.message || e)); }
+  };
+  document.getElementById('pl-geral').onclick = () => CP.baixarPlanilhaGeral().catch(e => toast('Erro: ' + e.message));
 }
 const telaBordo = telaCertificados;
 async function telaTripulante(id) {
@@ -452,12 +465,16 @@ async function telaTripulante(id) {
   const ordem = { v: 0, a: 1, o: 2, '': 3 };
   linhas.sort((a, b) => ordem[situacao(a.c, a.col).cls] - ordem[situacao(b.c, b.col).cls]);
   const antigas = vers.filter(v => !v.atual);
+  const outros = vers.filter(v => v.atual && v.coluna === 'EXTRA');
   const nPdf = vers.filter(v => v.atual).length;
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
     <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''} · ${nPdf} PDF(s) guardado(s)</div>
-    ${nPdf ? `<div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:${S.papel === 'bordo' ? 'var(--red)' : 'var(--navy)'}" id="zip">Baixar todos os PDFs (.zip)</button></div>` : ''}</header>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${nPdf ? `<button class="btn sm" style="background:#fff;color:${S.papel === 'bordo' ? 'var(--red)' : 'var(--navy)'}" id="zip">Baixar todos os PDFs (.zip)</button>` : ''}
+    <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#capa/${encodeURIComponent(t.id)}">Capa da pasta</a>
+    ${S.papel === 'admin' ? `<a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a>` : ''}</div></header>
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
+  ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.abrirArquivo(b.dataset.pdf));
@@ -473,13 +490,7 @@ async function telaPlanilha() {
   <div class="card"><div class="tablewrap"><table class="pl"><thead><tr><th>Tripulante</th>${cols.map(c => `<th title="${esc(c.certificado)}">${esc(c.certificado.slice(0, 40))}</th>`).join('')}</tr></thead>
   <tbody>${S.trip.map(t => `<tr><td>${esc(t.cargo)} ${esc(t.nome.split(' ')[0])} ${esc(t.nome.split(' ').slice(-1)[0])}</td>${cols.map(col => { const c = S.cert.find(x => x.tripulante_id === t.id && x.coluna === col.coluna); const s = situacao(c, col); return `<td class="${s.cls}">${esc(s.txt)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>
   <div class="legend" style="margin-top:10px"><span><i style="background:#FDECEC"></i>Vencido</span><span><i style="background:#FFF1D6"></i>Vence em até 90 dias</span><span><i style="background:#E9F5E1"></i>Em dia</span></div></div>`;
-  document.getElementById('xlsx').onclick = async () => {
-    const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
-    const aoa = [[S.meta.ultima_atualizacao || ''], ['Função', 'Nome', ...cols.map(c => c.certificado)]];
-    for (const t of S.trip) aoa.push([t.cargo, t.nome, ...cols.map(col => S.cert.find(x => x.tripulante_id === t.id && x.coluna === col.coluna)?.valor || '')]);
-    const ws = XLSX.utils.aoa_to_sheet(aoa); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Controle Geral');
-    XLSX.writeFile(wb, `Controle de Certificados - Turma B - ${R.br(R.hoje()).replace(/\//g, '.')}.xlsx`);
-  };
+  document.getElementById('xlsx').onclick = () => CP.baixarPlanilhaGeral().catch(e => toast('Erro: ' + e.message));
 }
 async function telaVencendo() {
   if (!S.cols.length) await carregarCert();
@@ -506,11 +517,56 @@ async function servicosIndicados() {
 }
 
 // ---------- Tripulantes ----------
+const CARGOS = ['CMT', 'IMT', 'OQN', 'CHM', 'SCM', 'OQM', 'ELT', 'MNC', 'MNM', 'CZA', 'TAA', 'Outro'];
 async function telaTripulantes() {
   await carregarCert();
-  $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Tripulantes</div><div class="t2">Marque quem está a bordo: isso define quem entra nos formulários</div></header>
-  <div class="card">${S.trip.map(t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''}</div></div><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`).join('')}</div><div style="height:16px"></div></div>`;
+  const ativos = S.tripTodos.filter(t => t.ativo !== false), inativos = S.tripTodos.filter(t => t.ativo === false);
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a><div class="t1" style="margin-top:6px">Tripulantes</div><div class="t2">Marque quem está a bordo: isso define quem entra nos formulários</div>
+    <div style="margin-top:12px"><a class="btn sm" style="background:#fff;color:var(--navy)" href="#tripform/novo">+ Novo tripulante</a></div></header>
+  <div class="card">${ativos.map(t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><a class="tx" style="text-decoration:none;color:inherit" href="#tripform/${encodeURIComponent(t.id)}"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''} · editar</div></a><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`).join('')}</div>
+  ${inativos.length ? `<div class="cap">Desembarcados / fora da turma (${inativos.length})</div><div class="card">${inativos.map(t => `<a class="item" style="text-decoration:none;color:#8A95A3" href="#tripform/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div></div></a>`).join('')}</div>` : ''}
+  <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await sb.from('tripulantes').update({ a_bordo: cb.checked }).eq('id', cb.dataset.t); toast(error ? error.message : 'Salvo'); });
+}
+async function telaTripForm(id) {
+  if (!S.trip.length) await carregarCert();
+  const novo = id === 'novo';
+  const t = novo ? { nome: '', cargo: 'CZA', categoria: '', turma: 'B', a_bordo: true, ativo: true } : S.tripTodos.find(x => x.id === id);
+  if (!t) { location.hash = 'tripulantes'; return; }
+  const v = k => esc(t[k] ?? '');
+  $app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">${novo ? 'Novo tripulante' : esc(t.nome)}</div><div class="t2">${novo ? 'Ex.: cozinheiro que veio cobrir a vaga' : 'Dados do tripulante'}</div></header>
+  <div class="card"><div class="form">
+    <label>Nome completo</label><input id="f-nome" value="${v('nome')}">
+    <label>Nome curto (pastas e arquivos)</label><input id="f-curto" value="${v('nome_curto')}" placeholder="ex.: Gustavo Batista">
+    <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Função</label><select id="f-cargo">${CARGOS.map(c => `<option ${c === t.cargo ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    <div style="flex:1;min-width:0"><label>Categoria</label><input id="f-cat" value="${v('categoria')}" placeholder="ex.: CZA, 2ON"></div></div>
+    <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Turma</label><input id="f-turma" value="${v('turma')}"></div>
+    <div style="flex:1;min-width:0"><label>Nascimento</label><input id="f-nasc" type="date" value="${v('nascimento')}"></div></div>
+    <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>CPF</label><input id="f-cpf" value="${v('cpf')}" inputmode="numeric"></div>
+    <div style="flex:1;min-width:0"><label>RG</label><input id="f-rg" value="${v('rg')}"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="f-bordo" ${t.a_bordo ? 'checked' : ''} style="width:auto;height:auto"> Está a bordo agora</label>
+    <button class="btn" id="f-salvar">${novo ? 'Cadastrar' : 'Salvar'}</button>
+    ${novo ? '' : t.ativo === false ? '<button class="btn ghost" id="f-reativar">Voltou para a turma (reativar)</button>' : '<button class="btn ghost" id="f-desemb">Desembarcou de vez / saiu da turma</button>'}
+    <div class="muted">${novo ? 'Depois de cadastrar, arraste os certificados dele na aba Certificados. A assinatura (para formulários) você me manda e eu incluo.' : 'Quem sai da turma some das listas e formulários, mas os certificados ficam guardados.'}</div>
+  </div></div><div style="height:16px"></div></div>`;
+  const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  document.getElementById('f-salvar').onclick = async () => {
+    const nome = document.getElementById('f-nome').value.trim();
+    if (nome.split(' ').length < 2) return toast('Escreva o nome completo');
+    const dados = { nome, nome_curto: document.getElementById('f-curto').value.trim() || null, cargo: document.getElementById('f-cargo').value, categoria: document.getElementById('f-cat').value.trim() || null, turma: document.getElementById('f-turma').value.trim() || 'B',
+      nascimento: document.getElementById('f-nasc').value || null, cpf: document.getElementById('f-cpf').value.trim() || null, rg: document.getElementById('f-rg').value.trim() || null, a_bordo: document.getElementById('f-bordo').checked };
+    let r;
+    if (novo) {
+      let nid = slug(nome), k = 2; while (S.tripTodos.some(x => x.id === nid)) nid = slug(nome) + '-' + k++;
+      r = await sb.from('tripulantes').insert({ id: nid, ...dados, ativo: true, ordem: 50 + S.trip.length, pendencias: 'Sem assinatura cadastrada' });
+    } else r = await sb.from('tripulantes').update(dados).eq('id', t.id);
+    if (r.error) return toast(r.error.message);
+    toast(novo ? 'Tripulante cadastrado' : 'Salvo'); location.hash = 'tripulantes';
+  };
+  const ds = document.getElementById('f-desemb');
+  if (ds) ds.onclick = async () => { if (!confirm(`${t.nome} sai da turma? Os certificados continuam guardados.`)) return; const r = await sb.from('tripulantes').update({ ativo: false, a_bordo: false }).eq('id', t.id); toast(r.error ? r.error.message : 'Marcado como fora da turma'); location.hash = 'tripulantes'; };
+  const ra = document.getElementById('f-reativar');
+  if (ra) ra.onclick = async () => { const r = await sb.from('tripulantes').update({ ativo: true }).eq('id', t.id); toast(r.error ? r.error.message : 'Reativado'); location.hash = 'tripulantes'; };
 }
 
 // ---------- Mais ----------
@@ -538,7 +594,7 @@ async function telaAjustes() {
   <div class="cap">NOTIFICAÇÕES NO IPHONE</div>
   <div class="card pad"><div class="muted" style="margin-bottom:10px">Funciona com o app instalado na Tela de Início (Safari → Compartilhar → Adicionar à Tela de Início) e aberto por esse ícone.</div><button class="btn full" id="push">Ativar notificações</button></div>
   <div class="cap">BODI</div>
-  <div class="card"><div class="form"><label>Link do Google Forms</label><input id="bodi" value="${esc(cfg.bodi_link || '')}" placeholder="https://forms.gle/..."><button class="btn" id="sbodi">Salvar link</button></div></div>
+  <div class="card"><div class="form"><label>Link do BODI (planilha)</label><input id="bodi" value="${esc(cfg.bodi_link || '')}" placeholder="https://docs.google.com/..."><button class="btn" id="sbodi">Salvar link</button></div></div>
   <div class="cap">MNC DA SEMANA (1791) · SEMANAS 1 A 4</div>
   <div class="card"><div class="form">${[0, 1, 2, 3].map(i => `<input class="mnc" value="${esc((cfg.mnc_rotacao || [])[i] || '')}" placeholder="Semana ${i + 1}">`).join('')}<button class="btn" id="smnc">Salvar</button></div></div>
   <div class="cap">AJUSTAR UM EMBARQUE (ATRASO, ADIANTAMENTO, DOBRA)</div>
@@ -546,10 +602,12 @@ async function telaAjustes() {
   ${S.ajustes.map(a => `<div class="muted">${R.br(R.d(a.inicio))} → ${R.br(R.d(a.fim))} ${esc(a.obs || '')} <button class="link" data-del="${a.id}">remover</button></div>`).join('')}</div></div>
   <div class="cap">PRAGAS E VETORES (2231) · DADOS DO CERTIFICADO</div>
   <div class="card"><div class="form"><div class="muted">Atualize a cada nova aplicação. O responsável pela vistoria é sempre você, nas sextas das semanas 1 e 3.</div>
-  ${(() => { const pg = { acompanhou: 'Oscar Barbosa', funcao: 'IMT', empresa: 'Rachadel Group', produtos: 'Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais: 'Conforme abaixo', aplicacao: '2026-12-01', proxima: '2027-06-01', aplicador: 'Adler Gomes de Menezes', ...(cfg.pragas_cert || {}) };
+  ${(() => { const pg = { acompanhou: 'Oscar Barbosa', funcao: 'IMT', empresa: 'Rachadel Group', produtos: 'Blatum Gel F / Cymperator 25 CE / Tenopa 6 SC (BASF) / Rodilon', locais: 'Conforme abaixo', aplicacao: '2026-12-01', proxima: '2027-06-01', aplicador: 'Adler Gomes de Menezes', ...(cfg.pragas_cert || {}) };
     const c = (k, t, tp = 'text') => `<label>${t}</label><input class="pg" data-k="${k}" type="${tp}" value="${esc(pg[k])}">`;
     return c('acompanhou', 'Responsável por acompanhar o serviço') + c('funcao', 'Função') + c('empresa', 'Empresa terceirizada') + c('produtos', 'Produtos utilizados') + c('locais', 'Locais aplicados') + c('aplicacao', 'Data da aplicação', 'date') + c('proxima', 'Próxima aplicação', 'date') + c('aplicador', 'Responsável pela aplicação'); })()}
   <button class="btn" id="spg">Salvar dados do certificado</button></div></div>
+  <div class="cap">PDFS DOS CERTIFICADOS (PACOTES ORGANIZADOS)</div>
+  <div class="card"><div class="form"><div class="muted">Escolha os arquivos certificados-*.zip que o Claude te mandou (pode selecionar vários). Os PDFs vão para a pasta de cada tripulante, sem gastar leitura de IA.</div><input type="file" id="pdfs" accept=".zip" multiple style="height:auto;padding:10px"><button class="btn" id="imppdf">Importar PDFs</button><div id="logpdf" class="muted" style="white-space:pre-line;max-height:240px;overflow:auto"></div></div></div>
   <div class="cap">PACOTE INICIAL (TRIPULANTES, PLANILHA E ASSINATURAS)</div>
   <div class="card"><div class="form"><div class="muted">Escolha o arquivo pacote-inicial.zip que o Claude te mandou. Pode importar de novo quando houver atualização.</div><input type="file" id="pac" accept=".zip" style="height:auto;padding:10px"><button class="btn" id="imp">Importar</button><div id="log" class="muted"></div></div></div>
   <div class="cap">ROTINAS</div>
@@ -569,6 +627,13 @@ async function telaAjustes() {
   document.getElementById('sair').onclick = sair;
   document.getElementById('push').onclick = ativarPush;
   document.getElementById('imp').onclick = importarPacote;
+  document.getElementById('imppdf').onclick = async () => {
+    const fs = [...document.getElementById('pdfs').files]; if (!fs.length) return toast('Escolha os .zip');
+    const lg = document.getElementById('logpdf'); lg.textContent = '';
+    const log = m => { lg.textContent += m + '\n'; lg.scrollTop = 1e6; };
+    if (!S.cols.length) await carregarCert();
+    try { const n = await TC.importarPacotes(fs, log); log(`Pronto: ${n} arquivo(s).`); toast('PDFs importados'); } catch (e) { log('Erro: ' + (e.message || e)); }
+  };
   document.getElementById('passadas').onclick = async () => { try { const n = await marcarPassadas(); toast(n + ' rotinas marcadas'); } catch (e) { toast(e.message); } };
 }
 
@@ -589,26 +654,36 @@ async function importarPacote() {
   const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
   const zip = await JSZip.loadAsync(f);
   const ler = async n => JSON.parse(await zip.file(n).async('string'));
+  const tem = n => !!zip.file(n);
   try {
-    const trip = await ler('tripulantes.json');
-    let r = await sb.from('tripulantes').upsert(trip); if (r.error) throw r.error; log(`✓ ${trip.length} tripulantes`);
-    const cols = await ler('planilha_colunas.json');
-    r = await sb.from('planilha_colunas').upsert(cols); if (r.error) throw r.error; log(`✓ ${cols.length} colunas da planilha`);
-    const cert = await ler('certificados.json');
-    for (let i = 0; i < cert.length; i += 500) { r = await sb.from('certificados').upsert(cert.slice(i, i + 500), { onConflict: 'tripulante_id,coluna' }); if (r.error) throw r.error; }
-    log(`✓ ${cert.length} registros de certificados`);
-    const meta = await ler('planilha_meta.json');
-    r = await sb.from('planilha_meta').upsert(meta); if (r.error) throw r.error;
-    const ass = await ler('assinaturas.json');
-    let n = 0;
-    for (const a of ass) {
-      const blob = await zip.file('assinaturas/' + a.caminho).async('blob');
-      const up = await sb.storage.from('assinaturas').upload(a.caminho, blob, { upsert: true, contentType: 'image/png' });
-      if (up.error) throw up.error;
-      n++;
+    if (tem('tripulantes.json')) {
+      const trip = await ler('tripulantes.json');
+      let r = await sb.from('tripulantes').upsert(trip); if (r.error) throw r.error; log(`✓ ${trip.length} tripulantes`);
     }
-    r = await sb.from('assinaturas').upsert(ass, { onConflict: 'tripulante_id,caminho' }); if (r.error) throw r.error;
-    log(`✓ ${n} assinaturas`);
+    if (tem('planilha_colunas.json')) {
+      const cols = await ler('planilha_colunas.json');
+      const r = await sb.from('planilha_colunas').upsert(cols); if (r.error) throw r.error; log(`✓ ${cols.length} colunas da planilha`);
+    }
+    if (tem('certificados.json')) {
+      const cert = await ler('certificados.json');
+      for (let i = 0; i < cert.length; i += 500) { const r = await sb.from('certificados').upsert(cert.slice(i, i + 500), { onConflict: 'tripulante_id,coluna' }); if (r.error) throw r.error; }
+      log(`✓ ${cert.length} registros de certificados`);
+    }
+    if (tem('planilha_meta.json')) { const r = await sb.from('planilha_meta').upsert(await ler('planilha_meta.json')); if (r.error) throw r.error; }
+    if (tem('assinaturas.json')) {
+      const ass = await ler('assinaturas.json');
+      let n = 0;
+      for (const a of ass) {
+        const blob = await zip.file('assinaturas/' + a.caminho).async('blob');
+        const up = await sb.storage.from('assinaturas').upload(a.caminho, blob, { upsert: true, contentType: 'image/png' });
+        if (up.error) throw up.error;
+        n++;
+      }
+      const r = await sb.from('assinaturas').upsert(ass, { onConflict: 'tripulante_id,caminho' }); if (r.error) throw r.error;
+      await sb.from('tripulantes').update({ pendencias: null }).in('id', [...new Set(ass.map(a => a.tripulante_id))]).eq('pendencias', 'Sem assinatura cadastrada');
+      log(`✓ ${n} assinatura(s)`);
+    }
+    if (!tem('tripulantes.json')) { toast('Importado!'); return; }
     const m = await marcarPassadas(); log(`✓ ${m} rotinas anteriores a hoje marcadas como feitas`);
     toast('Pacote importado!');
   } catch (e) { log('✕ ' + (e.message || e)); toast('Erro na importação'); }

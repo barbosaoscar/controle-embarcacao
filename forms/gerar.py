@@ -224,7 +224,7 @@ def f2085(ctx, tmp):
 
 
 PRAGAS_PADRAO = dict(acompanhou='Oscar Barbosa', funcao='IMT', empresa='Rachadel Group',
-                     produtos='Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais='Conforme abaixo',
+                     produtos='Blatum Gel F / Cymperator 25 CE / Tenopa 6 SC (BASF) / Rodilon', locais='Conforme abaixo',
                      aplicacao='2026-12-01', proxima='2027-06-01', aplicador='Adler Gomes de Menezes')
 _PRAGAS_MODELO = dict(acompanhou='Vivian Valença', funcao='IMT', empresa='Rachadel Group',
                       produtos='Devetion / Blatum Gel F / Tenopa 6SC(BASF) / Rodilon', locais='Conforme abaixo',
