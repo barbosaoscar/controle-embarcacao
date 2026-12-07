@@ -193,3 +193,16 @@ begin
 end $$;
 revoke all on function public.bordo_tripulante(text, jsonb) from public;
 grant execute on function public.bordo_tripulante(text, jsonb) to authenticated;
+
+-- ---------- v1.24: QR code com a pasta pessoal de cada tripulante (só leitura) ----------
+create table if not exists public.tripulante_links (
+  token text primary key,
+  tripulante_id text not null references public.tripulantes(id) on delete cascade,
+  ativo boolean default true,
+  criado_em timestamptz default now(),
+  ultimo_acesso timestamptz
+);
+create index if not exists tl_trip on public.tripulante_links (tripulante_id);
+alter table public.tripulante_links enable row level security;
+drop policy if exists tl_bordo on public.tripulante_links;
+create policy tl_bordo on public.tripulante_links for all using (public.is_bordo()) with check (public.is_bordo());

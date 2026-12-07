@@ -17,7 +17,7 @@ function cor(c, col) {
   return d < 0 ? 'cv' : d <= 30 ? 'ca' : d <= 90 ? 'cg' : '';
 }
 
-function htmlCapa(t) {
+function htmlCapa(t, qr) {
   const { esc, S, R } = C;
   const certs = S.cert.filter(c => c.tripulante_id === t.id);
   const grupos = ORDEM_GRUPOS.map(g => {
@@ -27,7 +27,7 @@ function htmlCapa(t) {
   }).filter(x => x.linhas.length);
   const obs = certs.find(c => c.coluna === 'CT' && c.valor && c.valor !== '-');
   return `<section class="capa">
-    <div class="capa-topo"><div class="capa-barco">STIM STAR BRASIL</div><div class="capa-nome">${esc(t.nome.toUpperCase())}</div>
+    <div class="capa-topo">${qr ? `<div class="capa-qr">${qr}<span>Minha pasta</span></div>` : ''}<div class="capa-barco">STIM STAR BRASIL</div><div class="capa-nome">${esc(t.nome.toUpperCase())}</div>
       <div class="capa-sub">${esc(t.cargo)}${t.categoria ? ' · ' + esc(t.categoria) : ''} · Turma ${esc(t.turma || 'B')}</div></div>
     <div class="capa-info"><div><b>Controle de Certificados impresso em:</b><br><span class="capa-data">${R.br(R.hoje())}</span></div>
       <div class="capa-leg"><b>LEGENDA</b><span class="cg">Verde</span> vence nos próximos 2 a 3 meses<br><span class="ca">Amarelo</span> vence nos próximos 30 dias<br><span class="cv">Vermelho</span> vencido</div></div>
@@ -45,7 +45,9 @@ export async function telaCapa(arg) {
   C.app.innerHTML = `<div class="capa-barra noprint"><a class="link" href="${arg === 'todos' ? '#certificados' : '#tripulante/' + encodeURIComponent(arg)}">‹ Voltar</a>
     <span>${lista.length === 1 ? 'Capa da pasta: ' + esc(lista[0].nome) : `Capas das pastas (${lista.length} tripulantes)`}</span>
     <button class="btn sm" id="imprimir">Imprimir / Salvar PDF</button></div>
-    <div class="capas">${lista.map(htmlCapa).join('')}</div>`;
+    <div class="capas">${lista.map(t => htmlCapa(t)).join('')}</div>`;
+  // QR da pasta pessoal no canto de cada capa
+  if (C.qr) C.qr(lista.map(t => t.id)).then(m => { document.querySelector('.capas').innerHTML = lista.map(t => htmlCapa(t, m[t.id])).join(''); }).catch(() => {});
   document.getElementById('imprimir').onclick = () => window.print();
 }
 

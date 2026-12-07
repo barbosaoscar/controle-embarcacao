@@ -7,6 +7,7 @@ import * as NV from './navio.js';
 import * as MN from './manuais.js';
 import * as TC from './tripcerts.js';
 import * as CP from './capa.js';
+import * as PZ from './pasta.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -16,7 +17,8 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
 const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
-queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido }));
+queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
+queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
@@ -120,7 +122,7 @@ const NAV_BORDO = [
   ['tripulantes', 'Tripulação', '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'],
 ];
 function desenharNav(rota) {
-  const lista = S.papel === 'admin' ? NAV : S.papel === 'bordo' && rota ? NAV_BORDO : null;
+  const lista = rota === null ? null : S.papel === 'admin' ? NAV : S.papel === 'bordo' && rota ? NAV_BORDO : null;
   if (!lista) { $nav.hidden = true; document.body.classList.add('sem-nav'); return; }
   document.body.classList.remove('sem-nav');
   $nav.hidden = false;
@@ -130,6 +132,7 @@ function desenharNav(rota) {
 async function rotear() {
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
+  if (rota === 'meu') { desenharNav(null); return PZ.telaPasta(arg); }   // pasta pessoal pelo QR: sem login
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') {
@@ -508,7 +511,8 @@ async function telaTripulante(id) {
     <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''} · ${nPdf} PDF(s) guardado(s)</div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${nPdf ? `<button class="btn sm" style="background:#fff;color:${S.papel === 'bordo' ? 'var(--red)' : 'var(--navy)'}" id="zip">Baixar todos os PDFs (.zip)</button>` : ''}
     <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#capa/${encodeURIComponent(t.id)}">Capa da pasta</a>
-    <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a></div></header>
+    <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a>
+    <button class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" id="qr">QR da pasta pessoal</button></div></header>
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
   ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
@@ -526,6 +530,7 @@ async function telaTripulante(id) {
     toast(error ? error.message : 'Apagado'); telaTripulante(id);
   });
   const z = document.getElementById('zip'); if (z) z.onclick = () => TC.baixarTodos(t);
+  document.getElementById('qr').onclick = () => PZ.abrirQr(t);
   TC.ligarDrop();
 }
 async function telaPlanilha() {

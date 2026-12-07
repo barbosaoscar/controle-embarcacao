@@ -234,7 +234,7 @@ async function salvar(x) {
 export async function abrirArquivo(caminho) { return verArquivo(caminho, caminho.split('/').pop()); }
 
 // Visualizador na própria tela (PDF desenhado página por página, funciona igual no PC e no iPhone) com Baixar e Compartilhar
-export async function verArquivo(caminho, titulo) {
+export async function verArquivo(caminho, titulo, opc = {}) {
   const { esc, toast } = C;
   const e = ext(caminho);
   const tipo = e === 'pdf' ? 'application/pdf' : e === 'png' ? 'image/png' : 'image/jpeg';
@@ -251,7 +251,9 @@ export async function verArquivo(caminho, titulo) {
   ov.querySelector('#vz-fechar').onclick = () => history.back();
   history.pushState({ visor: 1 }, '');
   window.addEventListener('popstate', fechar);
-  const { data, error } = await C.sb.storage.from('certificados').download(caminho);
+  let data = null, error = null;
+  if (opc.url) { try { const r = await fetch(opc.url); if (!r.ok) throw new Error('link expirado, atualize a página'); data = await r.blob(); } catch (e) { error = e; } }
+  else ({ data, error } = await C.sb.storage.from('certificados').download(caminho));
   if (error || !data) { ov.querySelector('#vz-corpo').innerHTML = `<div class="visor-msg">Não abriu: ${esc(error?.message || 'arquivo não encontrado')}</div>`; return; }
   const blob = new Blob([await data.arrayBuffer()], { type: tipo });
   const url = URL.createObjectURL(blob);
