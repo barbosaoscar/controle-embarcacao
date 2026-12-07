@@ -8,6 +8,7 @@ import * as MN from './manuais.js';
 import * as TC from './tripcerts.js';
 import * as CP from './capa.js';
 import * as PZ from './pasta.js';
+import * as AS from './assinaturas.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -17,6 +18,7 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
 const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
+queueMicrotask(() => AS.initAssinaturas({ sb, esc, toast }));
 queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
 queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
@@ -520,6 +522,7 @@ async function telaTripulante(id) {
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
   ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
+  ${S.papel === 'admin' ? await AS.htmlAssinaturas(t) : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.verArquivo(b.dataset.pdf, `${TC.nomeCurto(t)} - ${b.dataset.nome || 'Documento'}`));
@@ -535,6 +538,7 @@ async function telaTripulante(id) {
   });
   const z = document.getElementById('zip'); if (z) z.onclick = () => TC.baixarTodos(t);
   document.getElementById('qr').onclick = () => PZ.abrirQr(t);
+  if (S.papel === 'admin') AS.ligarAssinaturas(t, () => telaTripulante(id));
   TC.ligarDrop();
 }
 async function telaPlanilha() {

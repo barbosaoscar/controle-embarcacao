@@ -225,3 +225,6 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
   body.imprimindo-qr .qr-cartao{box-shadow:none;border:1px solid #ccc}
 }
 .qr-pin{margin-top:14px;padding-top:12px;border-top:1px solid #E3E6EA;font-size:12.5px;color:#333}
+.ass-box{background:repeating-conic-gradient(#F0F2F5 0 25%,#fff 0 50%) 0 0/14px 14px;border:1px solid #E3E6EA;border-radius:10px;padding:8px;text-align:center}
+.ass-box img{max-width:180px;max-height:70px;display:block;margin:0 auto 4px}
+.ass-box.grande img{max-width:100%;max-height:140px}

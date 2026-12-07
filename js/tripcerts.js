@@ -37,6 +37,43 @@ async function textoDoPdf(arquivo) {
   } catch { return null; }
 }
 
+// ---------- Compressão (só tripulação; os do Oscar ficam originais) ----------
+// Acontece DEPOIS da leitura da IA (ela lê o original que ficou em "entrada/").
+async function comprimir(arquivo) {
+  const tipo = tipoMime(arquivo);
+  try {
+    if (/^image\//.test(tipo)) {
+      const bmp = await createImageBitmap(arquivo);
+      const f = Math.min(1, 1754 / Math.max(bmp.width, bmp.height));          // ~150 dpi numa folha A4
+      const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * f); cv.height = Math.round(bmp.height * f);
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.68));
+      return blob && blob.size < arquivo.size * 0.85 ? { blob, ext: 'jpg', tipo: 'image/jpeg' } : null;
+    }
+    if (tipo === 'application/pdf') {
+      const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+      const doc = await pdfjs.getDocument({ data: await arquivo.arrayBuffer() }).promise;
+      if (arquivo.size / doc.numPages < 600 * 1024 || doc.numPages > 30) return null;   // já é leve (ou grande demais para refazer)
+      const { PDFDocument } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
+      const novo = await PDFDocument.create();
+      for (let i = 1; i <= doc.numPages; i++) {
+        const pg = await doc.getPage(i);
+        const v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 150 / 72 });
+        const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+        const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+        await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+        const jpg = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.65));
+        const img = await novo.embedJpg(await jpg.arrayBuffer());
+        novo.addPage([v1.width, v1.height]).drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height });
+      }
+      const bytes = await novo.save();
+      return bytes.length < arquivo.size * 0.85 ? { blob: new Blob([bytes], { type: 'application/pdf' }), ext: 'pdf', tipo: 'application/pdf' } : null;
+    }
+  } catch (e) { console.warn('compressão falhou, vai o original', e); }
+  return null;
+}
+
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !['dos', 'das', 'de', 'da', 'do'].includes(w));
 // Se a IA não achou o id, tenta pelo nome escrito no documento (pelo menos 2 nomes em comum)
 function acharTrip(nome) {
@@ -226,8 +263,17 @@ async function salvar(x, lote = false) {
     const legivel = caminhoPadrao({ coluna: col.coluna, validade: f.indet ? null : f.validade, atual: true, caminho: x.arquivo.name, nome_original: extra ? f.titulo : x.arquivo.name }, t).nome
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-. ()]+/g, ' ').replace(/\s+/g, ' ').trim();
     const destino = `${t.id}/${col.coluna}/${ref}_${Date.now().toString(36)} ${legivel}`;
-    const mv = await sb.storage.from('certificados').move(x.caminho, destino);
-    if (mv.error) throw mv.error;
+    const menor = t.id !== OSCAR ? await comprimir(x.arquivo) : null;
+    let destinoFinal = destino;
+    if (menor) {
+      destinoFinal = destino.replace(/\.[a-z0-9]+$/i, '.' + menor.ext);
+      const up = await sb.storage.from('certificados').upload(destinoFinal, menor.blob, { contentType: menor.tipo, upsert: true });
+      if (up.error) throw up.error;
+      await sb.storage.from('certificados').remove([x.caminho]);      // apaga o original que a IA leu
+    } else {
+      const mv = await sb.storage.from('certificados').move(x.caminho, destino);
+      if (mv.error) throw mv.error;
+    }
     x.caminho = null;
     // 2. versões anteriores: as do Oscar ficam guardadas; as dos outros são substituídas
     let { data: velhos } = await sb.from('cert_arquivos').select('*').eq('tripulante_id', t.id).eq('coluna', col.coluna).eq('atual', true);
@@ -239,13 +285,13 @@ async function salvar(x, lote = false) {
         await sb.from('cert_arquivos').delete().in('id', velhos.map(v => v.id));
       }
     }
-    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destino, nome_original: extra ? f.titulo.trim() : x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email() });
+    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destinoFinal, nome_original: extra ? f.titulo.trim() : x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email() });
     if (r.error) throw r.error;
     if (extra) { FILA.splice(FILA.indexOf(x), 1); if (!lote) { toast(`${f.titulo} de ${t.nome.split(' ')[0]} salvo`); await C.carregarCert(); C.redesenhar(); } return true; }
     // 3. planilha geral
     const dataValor = col.sem_validade ? (f.emissao || f.validade) : f.validade;
     const valor = f.indet ? 'Indeter.' : R.br(R.d(dataValor));
-    r = await sb.from('certificados').upsert({ tripulante_id: t.id, coluna: col.coluna, grupo: col.grupo, certificado: col.certificado, valor, validade: f.indet || col.sem_validade ? null : f.validade, arquivo: destino, atualizado_em: new Date().toISOString() }, { onConflict: 'tripulante_id,coluna' });
+    r = await sb.from('certificados').upsert({ tripulante_id: t.id, coluna: col.coluna, grupo: col.grupo, certificado: col.certificado, valor, validade: f.indet || col.sem_validade ? null : f.validade, arquivo: destinoFinal, atualizado_em: new Date().toISOString() }, { onConflict: 'tripulante_id,coluna' });
     if (r.error) throw r.error;
     const agora = new Date();
     await sb.from('planilha_meta').upsert({ chave: 'ultima_atualizacao', valor: `Última atualização: ${R.br(agora)} ${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}` });
