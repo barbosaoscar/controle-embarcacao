@@ -128,6 +128,9 @@ def main():
         if feitos:
             cods = sorted({f[0] for f in feitos})
             delete('formularios', f"data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null&codigo=in.({','.join(cods)})")
+        todos = sorted({f[0] for f in feitos} | {e[0] for e in erros})
+        if todos:  # erro antigo do mesmo formulário sai da tela
+            delete('formularios', f"data_ref=eq.{sexta.isoformat()}&status=eq.erro&codigo=in.({','.join(todos)})")
         semana = [s.isoformat() for s in sx].index(sexta.isoformat()) + 1
         linhas = []
         for cod, titulo, arq in feitos:

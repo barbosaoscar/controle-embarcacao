@@ -393,6 +393,18 @@ async function baixarZip(lista, nome) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
 }
 function opcoes(lista, sel) { return lista.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.cargo)} ${esc(t.nome)}</option>`).join(''); }
+// formulários esperados na semana que não estão prontos (nem com erro registrado)
+function esperados(sem) { return ['4425', '6302', '1791', '2085'].concat([1, 3].includes(sem) ? ['2231'] : []); }
+function faltando(fs, sem, s, h, pedido) {
+  if (pedido || s > h) return '';
+  const prontos = fs.filter(f => f.status === 'pronto' && f.arquivo).length;
+  if (!prontos && !fs.length) return '';
+  const tem = c => fs.some(f => f.codigo === c && ((f.status === 'pronto' && f.arquivo) || f.status === 'erro'));
+  const falta = esperados(sem).filter(c => !tem(c));
+  if (!falta.length) return '';
+  return falta.map(c => `<div class="item"><span class="dot" style="background:var(--amber,#D69E2E)"></span><div class="tx"><div class="a">Faltou: ${esc(NOMES_FORM[c] || c)}</div><div class="b">${c}</div></div></div>`).join('') +
+    `<div class="item"><button class="btn sm" data-faltam="${R.iso(s)}" data-sem="${sem}" data-cods="${falta.join(',')}" style="width:100%">Gerar os que faltam (${falta.join(', ')})</button></div>`;
+}
 function painelAjuste(s, sem) {
   const T = S.tripForm || [];
   const bordo = T.filter(t => t.a_bordo);
@@ -437,6 +449,7 @@ async function telaFormularios() {
     <div class="card">
       ${prontos.length ? `<div class="item" style="background:#EEF3F9"><div class="tx"><div class="a">${prontos.length} PDF(s) prontos</div><div class="b">datados ${R.br(s)}</div></div><button class="btn sm" data-zip="${R.iso(s)}">Baixar todos (.zip)</button></div>` : ''}
       ${prontos.map(f => `<div class="item"><span class="dot" style="background:var(--green)"></span><div class="tx"><div class="a">${esc(f.titulo || NOMES_FORM[f.codigo] || f.codigo)}</div><div class="b">${esc(f.codigo)} · ${esc(f.arquivo.split('/').pop())}</div></div><button class="link" data-pdf="${esc(f.arquivo)}">Ver</button></div>`).join('')}
+      ${faltando(fs, i + 1, s, h, pedido)}
       ${fs.filter(f => f.status === 'erro').map(f => `<div class="item"><span class="dot" style="background:var(--red2)"></span><div class="tx"><div class="a">Erro ao gerar ${esc(f.codigo)}</div><div class="b">${esc(f.erro || '')}</div></div></div>`).join('')}
       ${pedido ? '<div class="vazio">⏳ Gerando… costuma levar de 5 a 20 minutos.</div>' : ''}
       ${!prontos.length && !pedido ? `<div class="vazio">${s > h ? 'Serão gerados automaticamente na sexta de manhã.' : 'Ainda não gerados.'}</div>` : ''}
@@ -447,6 +460,12 @@ async function telaFormularios() {
   $app.querySelectorAll('[data-sem-aba]').forEach(b => b.onclick = () => { S.semForm = +b.dataset.semAba; telaFormularios(); });
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); w.location = await urlAssinada(b.dataset.pdf); });
   $app.querySelectorAll('[data-zip]').forEach(b => b.onclick = () => baixarZip(S.forms.filter(f => f.data_ref === b.dataset.zip && f.status === 'pronto' && f.arquivo), `Formularios ${R.br(R.d(b.dataset.zip)).replace(/\//g, '.')}.zip`));
+  $app.querySelectorAll('[data-faltam]').forEach(b => b.onclick = async () => {
+    const pedido = { data_documento: b.dataset.faltam, codigos: b.dataset.cods.split(',') };
+    const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: b.dataset.faltam, semana: +b.dataset.sem, status: 'pedido', pedido });
+    if (error) return toast(error.message);
+    toast('Pedido enviado. Os PDFs aparecem aqui em alguns minutos.'); telaFormularios();
+  });
   $app.querySelectorAll('[data-gerar]').forEach(b => b.onclick = async () => {
     const sexta = b.dataset.gerar;
     const p = $app.querySelector(`[data-painel="${sexta}"]`);

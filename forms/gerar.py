@@ -199,6 +199,8 @@ def f1791(ctx, tmp):
 
 
 def f2085(ctx, tmp):
+    if not ctx['manipuladores']:
+        raise ValueError('Nenhum CZA ou TAA marcado como a bordo. Confira a Tripulação ou marque os manipuladores em "Ajustar nomes ou data".')
     res = []
     for t in ctx['manipuladores']:
         d = docx.Document(os.path.join(MODELOS, '2085.docx'))
@@ -336,6 +338,10 @@ def gerar(sexta, inicio, datas, tripulantes, assinaturas, pasta_assinaturas, mnc
                 feitos += FORMS[cod](ctx, tmp)
             except Exception as e:  # segue com os outros
                 erros.append((cod, f'{type(e).__name__}: {e}'))
+    # nada some calado: código pedido que não gerou PDF nem erro vira erro
+    for cod in lista:
+        if not any(f[0] == cod for f in feitos) and not any(e[0] == cod for e in erros):
+            erros.append((cod, 'Não gerou nenhum PDF'))
     return feitos, erros
 
 
