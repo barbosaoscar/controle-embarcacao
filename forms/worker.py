@@ -76,7 +76,7 @@ def sextas(ini, fim):
 def trabalhos(hoje):
     """Lista de (sexta, data_doc, id_pedido)."""
     jobs = []
-    for p in get('formularios', 'select=id,data_ref,pedido&status=eq.pedido&codigo=eq.semana&order=id'):
+    for p in get('formularios', 'select=id,data_ref,pedido&status=in.(pedido,gerando)&codigo=eq.semana&order=id'):
         ped = p.get('pedido') or {}
         dd = ped.get('data_documento')
         jobs.append((dt.date.fromisoformat(p['data_ref']), dt.date.fromisoformat(dd) if dd else None, p['id'], ped))

@@ -394,6 +394,14 @@ async function baixarZip(lista, nome) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
 }
 function opcoes(lista, sel) { return lista.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.cargo)} ${esc(t.nome)}</option>`).join(''); }
+// dispara o gerador no GitHub na hora (Edge Function disparar-formularios); se falhar, o agendamento pega depois
+async function dispararGerador() {
+  try {
+    const { error } = await sb.functions.invoke('disparar-formularios', { body: {} });
+    if (error) { let m = ''; try { m = (await error.context.json()).erro; } catch { } console.warn('disparar', m || error.message); return false; }
+    return true;
+  } catch { return false; }
+}
 // formulários esperados na semana que não estão prontos (nem com erro registrado)
 function esperados(sem) { return ['4425', '6302', '1791', '2085'].concat([1, 3].includes(sem) ? ['2231'] : []); }
 function faltando(fs, sem, s, h, pedido) {
@@ -452,7 +460,7 @@ async function telaFormularios() {
       ${prontos.map(f => `<div class="item"><span class="dot" style="background:var(--green)"></span><div class="tx"><div class="a">${esc(f.titulo || NOMES_FORM[f.codigo] || f.codigo)}</div><div class="b">${esc(f.codigo)} · ${esc(f.arquivo.split('/').pop())}</div></div><button class="link" data-pdf="${esc(f.arquivo)}">Ver</button></div>`).join('')}
       ${faltando(fs, i + 1, s, h, pedido)}
       ${fs.filter(f => f.status === 'erro').map(f => `<div class="item"><span class="dot" style="background:var(--red2)"></span><div class="tx"><div class="a">Erro ao gerar ${esc(f.codigo)}</div><div class="b">${esc(f.erro || '')}</div></div></div>`).join('')}
-      ${pedido ? '<div class="vazio">⏳ Gerando… costuma levar de 5 a 20 minutos.</div>' : ''}
+      ${pedido ? (() => { const p = fs.filter(f => f.status === 'pedido' || f.status === 'gerando').map(f => new Date(f.criado_em || Date.now())).sort((a, b) => a - b)[0]; const min = Math.max(0, Math.round((Date.now() - p) / 60000)); return `<div class="vazio">⏳ Gerando… pedido há ${min < 60 ? min + ' min' : Math.floor(min / 60) + 'h' + String(min % 60).padStart(2, '0')}. Costuma levar uns 5 minutos.${min >= 15 ? `<br><button class="btn sm" data-reacionar style="margin-top:10px">Acionar o gerador de novo</button>` : ''}</div>`; })() : ''}
       ${!prontos.length && !pedido ? `<div class="vazio">${s > h ? 'Serão gerados automaticamente na sexta de manhã.' : 'Ainda não gerados.'}</div>` : ''}
       ${painelAjuste(s, i + 1)}
     </div>`;
@@ -461,11 +469,13 @@ async function telaFormularios() {
   $app.querySelectorAll('[data-sem-aba]').forEach(b => b.onclick = () => { S.semForm = +b.dataset.semAba; telaFormularios(); });
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => { const w = window.open('', '_blank'); w.location = await urlAssinada(b.dataset.pdf); });
   $app.querySelectorAll('[data-zip]').forEach(b => b.onclick = () => baixarZip(S.forms.filter(f => f.data_ref === b.dataset.zip && f.status === 'pronto' && f.arquivo), `Formularios ${R.br(R.d(b.dataset.zip)).replace(/\//g, '.')}.zip`));
+  $app.querySelectorAll('[data-reacionar]').forEach(b => b.onclick = async () => { b.disabled = true; toast(await dispararGerador() ? 'Gerador acionado. Uns 5 minutos.' : 'Não consegui acionar. Confira o secret GITHUB_TOKEN no Supabase.'); });
   $app.querySelectorAll('[data-faltam]').forEach(b => b.onclick = async () => {
     const pedido = { data_documento: b.dataset.faltam, codigos: b.dataset.cods.split(',') };
     const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: b.dataset.faltam, semana: +b.dataset.sem, status: 'pedido', pedido });
     if (error) return toast(error.message);
-    toast('Pedido enviado. Os PDFs aparecem aqui em alguns minutos.'); telaFormularios();
+    const ok = await dispararGerador();
+    toast(ok ? 'Pedido enviado. Os PDFs aparecem aqui em uns 5 minutos.' : 'Pedido registrado, mas não consegui acionar o gerador agora. Ele roda no próximo agendamento.'); telaFormularios();
   });
   $app.querySelectorAll('[data-gerar]').forEach(b => b.onclick = async () => {
     const sexta = b.dataset.gerar;
@@ -476,7 +486,8 @@ async function telaFormularios() {
     const pedido = { data_documento: v('data') || sexta, codigos, ajustes: { cmt_id: v('cmt_id'), mnc_id: v('mnc_id'), taa_refeitorio_id: v('taa_refeitorio_id'), taa_camarotes_id: v('taa_camarotes_id'), manipuladores: [...p.querySelectorAll('[name="man"]:checked')].map(x => x.value) } };
     const { error } = await sb.from('formularios').insert({ codigo: 'semana', data_ref: sexta, semana: +p.dataset.sem, status: 'pedido', pedido });
     if (error) return toast(error.message);
-    toast('Pedido enviado. Os PDFs aparecem aqui em alguns minutos.'); telaFormularios();
+    const ok = await dispararGerador();
+    toast(ok ? 'Pedido enviado. Os PDFs aparecem aqui em uns 5 minutos.' : 'Pedido registrado, mas não consegui acionar o gerador agora. Ele roda no próximo agendamento.'); telaFormularios();
   });
 }
 
