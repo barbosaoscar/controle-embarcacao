@@ -541,7 +541,6 @@ async function telaTripulante(id) {
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
   ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
-  ${S.papel === 'admin' ? await AS.htmlAssinaturas(t) : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.verArquivo(b.dataset.pdf, `${TC.nomeCurto(t)} - ${b.dataset.nome || 'Documento'}`));
@@ -557,7 +556,6 @@ async function telaTripulante(id) {
   });
   const z = document.getElementById('zip'); if (z) z.onclick = () => TC.baixarTodos(t);
   document.getElementById('qr').onclick = () => PZ.abrirQr(t);
-  if (S.papel === 'admin') AS.ligarAssinaturas(t, () => telaTripulante(id));
   TC.ligarDrop();
 }
 async function telaPlanilha() {
@@ -637,8 +635,9 @@ async function telaTripForm(id) {
     <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="f-bordo" ${t.a_bordo ? 'checked' : ''} style="width:auto;height:auto"> Está a bordo agora</label>
     <button class="btn" id="f-salvar">${novo ? 'Cadastrar' : 'Salvar'}</button>
     ${novo ? '' : t.ativo === false ? '<button class="btn ghost" id="f-reativar">Voltou para a turma (reativar)</button>' : '<button class="btn ghost" id="f-desemb">Desembarcou de vez / saiu da turma</button>'}
-    <div class="muted">${novo ? 'Depois de cadastrar, arraste os certificados dele na aba Certificados. A assinatura (para formulários) você me manda e eu incluo.' : 'Quem sai da turma some das listas e formulários, mas os certificados ficam guardados.'}</div>
-  </div></div><div style="height:16px"></div></div>`;
+    <div class="muted">${novo ? 'Depois de cadastrar, arraste os certificados dele na aba Certificados. A assinatura para formulários é cadastrada aqui mesmo, abrindo o tripulante depois de salvo.' : 'Quem sai da turma some das listas e formulários, mas os certificados ficam guardados.'}</div>
+  </div></div>${!novo && S.papel === 'admin' ? await AS.htmlAssinaturas(t) : ''}<div style="height:16px"></div></div>`;
+  if (!novo && S.papel === 'admin') AS.ligarAssinaturas(t, () => telaTripForm(id));
   const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   document.getElementById('f-salvar').onclick = async () => {
     const nome = document.getElementById('f-nome').value.trim();

@@ -10,7 +10,7 @@ export async function limparAssinatura(arquivo) {
   const f = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * f), h = Math.round(bmp.height * f);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d'); ctx.drawImage(bmp, 0, 0, w, h);
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(bmp, 0, 0, w, h);   // PNG já sem fundo: transparente vira papel branco
   const im = ctx.getImageData(0, 0, w, h), d = im.data;
   // fundo local (a foto quase nunca tem luz por igual): clareza máxima em blocos, suavizada
   const lum = new Float32Array(w * h);
@@ -65,7 +65,8 @@ export async function htmlAssinaturas(t) {
     if (!r.error) imgs.push({ a, url: URL.createObjectURL(r.data) });
   }
   return `<div class="cap">Assinatura para formulários</div><div class="card"><div class="form">
-    ${imgs.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap">${imgs.map(x => `<div class="ass-box"><img src="${x.url}" alt=""><div class="muted">${esc(TIPOS[x.a.tipo] || x.a.tipo)}</div></div>`).join('')}</div>` : '<div class="muted">Sem assinatura cadastrada.</div>'}
+    ${imgs.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap">${imgs.map(x => `<div class="ass-box"><img src="${x.url}" alt=""><div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><span class="muted">${esc(TIPOS[x.a.tipo] || x.a.tipo)}</span><button class="link" data-ass-apagar="${esc(x.a.caminho)}" style="font-size:15px;padding:0 2px;color:#B0B8C3" title="Apagar">🗑</button></div></div>`).join('')}</div>` : '<div class="muted">Sem assinatura cadastrada.</div>'}
+    <div class="muted">Para trocar uma assinatura, envie outra do mesmo tipo (ela substitui a antiga) ou apague no 🗑.</div>
     <div class="muted">Foto da assinatura em <b>papel branco sem linha</b>, bem iluminada e de perto. O app tira o fundo e recorta.</div>
     <div style="display:flex;gap:8px"><select id="ass-tipo" style="flex:1">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
     <label class="btn sm" style="display:inline-flex;align-items:center;cursor:pointer">Escolher foto<input type="file" id="ass-arq" accept="image/*" style="display:none"></label></div>
@@ -74,6 +75,16 @@ export async function htmlAssinaturas(t) {
 
 export function ligarAssinaturas(t, depois) {
   const { sb, toast } = C;
+  document.querySelectorAll('[data-ass-apagar]').forEach(b => b.onclick = async () => {
+    const caminho = b.dataset.assApagar;
+    if (!confirm('Apagar esta assinatura? Os formulários deixam de usá-la.')) return;
+    await sb.storage.from('assinaturas').remove([caminho]);
+    const r = await sb.from('assinaturas').delete().eq('tripulante_id', t.id).eq('caminho', caminho);
+    if (r.error) return toast(r.error.message);
+    const { count } = await sb.from('assinaturas').select('caminho', { count: 'exact', head: true }).eq('tripulante_id', t.id);
+    if (!count) await sb.from('tripulantes').update({ pendencias: 'Sem assinatura cadastrada' }).eq('id', t.id).is('pendencias', null);
+    toast('Assinatura apagada'); depois && depois();
+  });
   const inp = document.getElementById('ass-arq'); if (!inp) return;
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
