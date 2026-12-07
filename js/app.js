@@ -38,22 +38,22 @@ function coberto_pela_reciclagem(c) {
   const n = c?.certificado || '';
   return c?.coluna === 'BQ' || c?.coluna === 'BM' || /admissional/i.test(n) || (/NR-?\s?30/i.test(n) && !/34/.test(n) && /inicial/i.test(n));
 }
-function substituido(c) {
-  if (!coberto_pela_reciclagem(c)) return false;
-  const venc = c.validade ? R.d(c.validade) : parseValor(c.valor);
-  if (venc && venc >= R.hoje()) return false;          // admissional ainda válida: mostra normal
-  return S.cert.some(x => x.tripulante_id === c.tripulante_id && /peri[oó]dico/i.test(x.certificado) && (() => { const d = x.validade ? R.d(x.validade) : parseValor(x.valor); return d && d >= R.hoje(); })());
+// Reciclagem válida: NR-30 periódico, NR-34 periódico ou a unificada NR-30 e 34 periódico
+function temReciclagem(tripId) {
+  return S.cert.some(x => x.tripulante_id === tripId && /peri[oó]dico/i.test(x.certificado || '') && /30|34/.test(x.certificado || '') && (() => { const d = x.validade ? R.d(x.validade) : parseValor(x.valor); return d && d >= R.hoje(); })());
 }
+// Coberto: certificado dispensável (admissional / NR-30 inicial) e reciclagem válida. Nunca vira pendência.
+function substituido(c) { return !!c && coberto_pela_reciclagem(c) && temReciclagem(c.tripulante_id); }
 function situacao(c, col) {
-  if (c && substituido(c)) return { cls: 'o', txt: 'ok (reciclagem)' };
   const v = (c?.valor || '').trim();
   if (!v) return { cls: '', txt: '' };
   if (v === '-') return { cls: '', txt: '–' };
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeter.' };
   const dt = c.validade ? R.d(c.validade) : parseValor(v);
-  if (!dt) return { cls: '', txt: v };
+  if (!dt) return { cls: substituido(c) ? 'o' : '', txt: v };
   if (col?.sem_validade) return { cls: '', txt: R.br(dt) };
   const dias = R.difDias(R.hoje(), dt);
+  if (substituido(c)) return dias < 0 ? { cls: 'o', txt: 'ok (reciclagem)' } : { cls: 'o', txt: R.br(dt), dias };   // nem vencido nem "a vencer"
   return { cls: dias < 0 ? 'v' : dias <= 90 ? 'a' : 'o', txt: R.br(dt), dias };
 }
 

@@ -33,7 +33,7 @@ function htmlCapa(t, qr) {
       <div class="capa-leg"><b>LEGENDA</b><span class="cg">Verde</span> vence nos próximos 2 a 3 meses<br><span class="ca">Amarelo</span> vence nos próximos 30 dias<br><span class="cv">Vermelho</span> vencido</div></div>
     ${grupos.map(({ g, linhas }) => `<div class="capa-grupo">${esc(TITULO[g] || g)}</div>
       <table class="capa-t"><thead><tr><th style="width:26px">N˚</th><th>Certificados</th><th style="width:92px">Validade</th></tr></thead><tbody>
-      ${linhas.map(({ col, c }, i) => `<tr><td class="n">${i + 1}</td><td>${esc(col.certificado)}</td><td class="val ${cor(c, col)}">${esc(c.valor)}${C.coberto && C.coberto(c) ? '<br><small>ok pela reciclagem</small>' : ''}</td></tr>`).join('')}</tbody></table>`).join('')}
+      ${linhas.map(({ col, c }, i) => `<tr><td class="n">${i + 1}</td><td>${esc(col.certificado)}</td><td class="val ${cor(c, col)}">${esc(c.valor)}${C.coberto && C.coberto(c) && (() => { const d = c.validade ? C.R.d(c.validade) : parseValor(c.valor); return d && d < C.R.hoje(); })() ? '<br><small>ok pela reciclagem</small>' : ''}</td></tr>`).join('')}</tbody></table>`).join('')}
     ${obs ? `<div class="capa-grupo">Observações</div><div class="capa-obs">${esc(obs.valor)}</div>` : ''}
   </section>`;
 }
