@@ -207,3 +207,5 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .visor-corpo{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:8px;display:flex;flex-direction:column;align-items:center;gap:8px}
 .visor-pag{max-width:100%;height:auto;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 .visor-msg{color:#D5DAE0;font-size:14px;display:flex;gap:8px;align-items:center;padding:30px}
+.nav[hidden]{display:none}
+.nav.dois{grid-template-columns:repeat(2,1fr)}

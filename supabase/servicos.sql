@@ -165,3 +165,31 @@ create or replace view public.tripulantes_bordo as
   from public.tripulantes
   where public.is_bordo();
 grant select on public.tripulantes_bordo to authenticated;
+
+-- ---------- v1.23: login do barco (PIN) cadastra tripulantes e marca embarque/desembarque ----------
+-- Por função (não por política de tabela) para o barco nunca ler CPF/RG dos outros.
+drop policy if exists trip_bordo_inserir on public.tripulantes;
+drop policy if exists trip_bordo_alterar on public.tripulantes;
+create or replace function public.bordo_tripulante(p_id text, p_dados jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_bordo() then raise exception 'sem permissão'; end if;
+  if exists (select 1 from public.tripulantes where id = p_id) then
+    update public.tripulantes set
+      nome       = coalesce(p_dados->>'nome', nome),
+      nome_curto = case when p_dados ? 'nome_curto' then p_dados->>'nome_curto' else nome_curto end,
+      cargo      = coalesce(p_dados->>'cargo', cargo),
+      categoria  = case when p_dados ? 'categoria' then p_dados->>'categoria' else categoria end,
+      turma      = coalesce(p_dados->>'turma', turma),
+      a_bordo    = coalesce((p_dados->>'a_bordo')::boolean, a_bordo),
+      ativo      = coalesce((p_dados->>'ativo')::boolean, ativo)
+    where id = p_id;
+  else
+    insert into public.tripulantes (id, nome, nome_curto, cargo, categoria, turma, a_bordo, ativo, ordem, pendencias, cpf, rg, nascimento)
+    values (p_id, p_dados->>'nome', p_dados->>'nome_curto', p_dados->>'cargo', p_dados->>'categoria', coalesce(p_dados->>'turma', 'B'),
+            coalesce((p_dados->>'a_bordo')::boolean, true), true, coalesce((p_dados->>'ordem')::int, 50), p_dados->>'pendencias',
+            p_dados->>'cpf', p_dados->>'rg', nullif(p_dados->>'nascimento', '')::date);
+  end if;
+end $$;
+revoke all on function public.bordo_tripulante(text, jsonb) from public;
+grant execute on function public.bordo_tripulante(text, jsonb) to authenticated;

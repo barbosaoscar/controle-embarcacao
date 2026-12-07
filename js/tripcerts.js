@@ -119,15 +119,28 @@ export function ligarDrop() {
 async function receber(arquivos, preTrip) {
   const zips = arquivos.filter(f => /\.zip$/i.test(f.name));
   if (zips.length) {
-    if (C.S.papel !== 'admin') C.toast('Pacotes .zip só pelo login do Imediato');
-    else {
+    arquivos = arquivos.filter(f => !zips.includes(f));
+    const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
+    const pacotes = [];
+    for (const z of zips) {
+      const zip = await JSZip.loadAsync(z);
+      if (zip.file('manifest.json')) { pacotes.push(z); continue; }
+      // zip comum: tira os PDFs e fotos de dentro e manda cada um para a leitura
+      const dentro = Object.values(zip.files).filter(e => !e.dir && !/__MACOSX|\/\._|^\._|\.DS_Store/i.test(e.name) && /\.(pdf|jpe?g|png|heic)$/i.test(e.name));
+      for (const e of dentro) {
+        const nome = e.name.split('/').pop();
+        const tipo = /\.pdf$/i.test(nome) ? 'application/pdf' : /\.png$/i.test(nome) ? 'image/png' : 'image/jpeg';
+        arquivos.push(new File([await e.async('arraybuffer')], nome, { type: tipo }));
+      }
+      C.toast(`${dentro.length} arquivo(s) tirado(s) de ${z.name}`);
+    }
+    if (pacotes.length) {
       const el = document.getElementById('fila');
       el.insertAdjacentHTML('afterbegin', '<div class="card"><div class="form"><b>Importando pacotes…</b><div id="log-zip" class="muted" style="white-space:pre-line;max-height:200px;overflow:auto"></div></div></div>');
       const lg = document.getElementById('log-zip');
-      try { const n = await importarPacotes(zips, m => { lg.textContent += m + '\n'; lg.scrollTop = 1e6; }); C.toast(`${n} arquivo(s) importado(s)`); C.redesenhar(); }
+      try { const n = await importarPacotes(pacotes, m => { lg.textContent += m + '\n'; lg.scrollTop = 1e6; }); C.toast(`${n} arquivo(s) importado(s)`); if (!arquivos.length) C.redesenhar(); }
       catch (e) { lg.textContent += 'Erro: ' + (e.message || e); }
     }
-    arquivos = arquivos.filter(f => !zips.includes(f));
     if (!arquivos.length) return;
   }
   const ok = arquivos.filter(f => /pdf|image/.test(tipoMime(f)));

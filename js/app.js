@@ -115,18 +115,34 @@ const NAV = [
   ['certificados', 'Certificados', '<circle cx="12" cy="9" r="5"/><path d="m8.5 13-1.5 8 5-3 5 3-1.5-8"/>'],
   ['mais', 'Mais', '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>'],
 ];
+const NAV_BORDO = [
+  ['certificados', 'Certificados', '<circle cx="12" cy="9" r="5"/><path d="m8.5 13-1.5 8 5-3 5 3-1.5-8"/>'],
+  ['tripulantes', 'Tripulação', '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'],
+];
 function desenharNav(rota) {
-  if (S.papel !== 'admin') { $nav.hidden = true; document.body.classList.add('sem-nav'); return; }
+  const lista = S.papel === 'admin' ? NAV : S.papel === 'bordo' && rota ? NAV_BORDO : null;
+  if (!lista) { $nav.hidden = true; document.body.classList.add('sem-nav'); return; }
   document.body.classList.remove('sem-nav');
   $nav.hidden = false;
-  $nav.innerHTML = NAV.map(([id, nome, svg]) => `<a href="#${id}" class="${rota === id ? 'on' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>${nome}</a>`).join('');
+  $nav.classList.toggle('dois', lista === NAV_BORDO);
+  $nav.innerHTML = lista.map(([id, nome, svg]) => `<a href="#${id}" class="${rota === id ? 'on' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>${nome}</a>`).join('');
 }
 async function rotear() {
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
-  if (S.papel === 'bordo') { desenharNav(''); return rota === 'tripulante' ? telaTripulante(arg) : rota === 'planilha' ? telaPlanilha() : rota === 'vencendo' ? telaVencendo() : telaBordo(); }
+  if (S.papel === 'bordo') {
+    const tripul = ['tripulantes', 'tripform'].includes(rota);
+    desenharNav(tripul ? 'tripulantes' : 'certificados');
+    if (rota === 'tripulante') return telaTripulante(arg);
+    if (rota === 'planilha') return telaPlanilha();
+    if (rota === 'vencendo') return telaVencendo();
+    if (rota === 'capa') return CP.telaCapa(arg);
+    if (rota === 'tripulantes') return telaTripulantes();
+    if (rota === 'tripform') return telaTripForm(arg);
+    return telaBordo();
+  }
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   window.scrollTo(0, 0);
@@ -492,7 +508,7 @@ async function telaTripulante(id) {
     <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''} · ${nPdf} PDF(s) guardado(s)</div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${nPdf ? `<button class="btn sm" style="background:#fff;color:${S.papel === 'bordo' ? 'var(--red)' : 'var(--navy)'}" id="zip">Baixar todos os PDFs (.zip)</button>` : ''}
     <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#capa/${encodeURIComponent(t.id)}">Capa da pasta</a>
-    ${S.papel === 'admin' ? `<a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a>` : ''}</div></header>
+    <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a></div></header>
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
   ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
@@ -549,19 +565,25 @@ async function servicosIndicados() {
 
 // ---------- Tripulantes ----------
 const CARGOS = ['CMT', 'IMT', 'OQN', 'CHM', 'SCM', 'OQM', 'ELT', 'MNC', 'MNM', 'CZA', 'TAA', 'Outro'];
+// Admin grava direto na tabela; o barco grava por uma função que não expõe CPF/RG
+async function salvarTrip(id, dados, novo) {
+  if (S.papel === 'admin') return novo ? sb.from('tripulantes').insert({ id, ...dados }) : sb.from('tripulantes').update(dados).eq('id', id);
+  return sb.rpc('bordo_tripulante', { p_id: id, p_dados: dados });
+}
 async function telaTripulantes() {
   await carregarCert();
   const ativos = S.tripTodos.filter(t => t.ativo !== false);
   const bordo = ativos.filter(t => t.a_bordo), desemb = ativos.filter(t => !t.a_bordo), inativos = S.tripTodos.filter(t => t.ativo === false);
   const linha = t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><a class="tx" style="text-decoration:none;color:inherit" href="#tripform/${encodeURIComponent(t.id)}"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''} · editar</div></a><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`;
-  $app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a><div class="t1" style="margin-top:6px">Tripulantes</div><div class="t2">Marque quem está a bordo: isso define quem entra nos formulários</div>
-    <div style="margin-top:12px"><a class="btn sm" style="background:#fff;color:var(--navy)" href="#tripform/novo">+ Novo tripulante</a></div></header>
+  const bd = S.papel === 'bordo';
+  $app.innerHTML = `<div class="wrap"><header class="hdr ${bd ? 'red' : ''}">${bd ? '' : '<a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>'}<div class="t1" style="margin-top:6px">${bd ? 'Tripulação' : 'Tripulantes'}</div><div class="t2">Marque quem está a bordo (embarque e desembarque)${bd ? '' : ': isso define quem entra nos formulários'}</div>
+    <div style="margin-top:12px"><a class="btn sm" style="background:#fff;color:${bd ? 'var(--red)' : 'var(--navy)'}" href="#tripform/novo">+ Novo tripulante</a></div></header>
   <div class="cap">A bordo (${bordo.length})</div>
   <div class="card">${bordo.map(linha).join('') || '<div class="vazio">Ninguém marcado a bordo.</div>'}</div>
   ${desemb.length ? `<div class="cap">Desembarcados / outras turmas (${desemb.length})</div><div class="card">${desemb.map(linha).join('')}</div>` : ''}
   ${inativos.length ? `<div class="cap">Fora da turma (${inativos.length})</div><div class="card">${inativos.map(t => `<a class="item" style="text-decoration:none;color:#8A95A3" href="#tripform/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div></div></a>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
-  $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await sb.from('tripulantes').update({ a_bordo: cb.checked }).eq('id', cb.dataset.t); toast(error ? error.message : cb.checked ? 'Embarcado' : 'Desembarcado'); telaTripulantes(); });
+  $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await salvarTrip(cb.dataset.t, { a_bordo: cb.checked }); toast(error ? error.message : cb.checked ? 'Embarcado' : 'Desembarcado'); telaTripulantes(); });
 }
 async function telaTripForm(id) {
   if (!S.trip.length) await carregarCert();
@@ -569,16 +591,17 @@ async function telaTripForm(id) {
   const t = novo ? { nome: '', cargo: 'CZA', categoria: '', turma: 'B', a_bordo: true, ativo: true } : S.tripTodos.find(x => x.id === id);
   if (!t) { location.hash = 'tripulantes'; return; }
   const v = k => esc(t[k] ?? '');
-  $app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">${novo ? 'Novo tripulante' : esc(t.nome)}</div><div class="t2">${novo ? 'Ex.: cozinheiro que veio cobrir a vaga' : 'Dados do tripulante'}</div></header>
+  const docs = S.papel === 'admin' || novo;   // bordo só preenche documentos ao cadastrar
+  $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">${novo ? 'Novo tripulante' : esc(t.nome)}</div><div class="t2">${novo ? 'Ex.: cozinheiro que veio cobrir a vaga' : 'Dados do tripulante'}</div></header>
   <div class="card"><div class="form">
     <label>Nome completo</label><input id="f-nome" value="${v('nome')}">
     <label>Nome curto (pastas e arquivos)</label><input id="f-curto" value="${v('nome_curto')}" placeholder="ex.: Gustavo Batista">
     <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Função</label><select id="f-cargo">${CARGOS.map(c => `<option ${c === t.cargo ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
     <div style="flex:1;min-width:0"><label>Categoria</label><input id="f-cat" value="${v('categoria')}" placeholder="ex.: CZA, 2ON"></div></div>
     <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Turma</label><input id="f-turma" value="${v('turma')}"></div>
-    <div style="flex:1;min-width:0"><label>Nascimento</label><input id="f-nasc" type="date" value="${v('nascimento')}"></div></div>
-    <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>CPF</label><input id="f-cpf" value="${v('cpf')}" inputmode="numeric"></div>
-    <div style="flex:1;min-width:0"><label>RG</label><input id="f-rg" value="${v('rg')}"></div></div>
+    ${docs ? `<div style="flex:1;min-width:0"><label>Nascimento</label><input id="f-nasc" type="date" value="${v('nascimento')}"></div>` : ''}</div>
+    ${docs ? `<div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>CPF</label><input id="f-cpf" value="${v('cpf')}" inputmode="numeric"></div>
+    <div style="flex:1;min-width:0"><label>RG</label><input id="f-rg" value="${v('rg')}"></div></div>` : `<div class="muted">CPF: ${esc(t.cpf_mascarado || '—')}</div>`}
     <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="f-bordo" ${t.a_bordo ? 'checked' : ''} style="width:auto;height:auto"> Está a bordo agora</label>
     <button class="btn" id="f-salvar">${novo ? 'Cadastrar' : 'Salvar'}</button>
     ${novo ? '' : t.ativo === false ? '<button class="btn ghost" id="f-reativar">Voltou para a turma (reativar)</button>' : '<button class="btn ghost" id="f-desemb">Desembarcou de vez / saiu da turma</button>'}
@@ -589,19 +612,20 @@ async function telaTripForm(id) {
     const nome = document.getElementById('f-nome').value.trim();
     if (nome.split(' ').length < 2) return toast('Escreva o nome completo');
     const dados = { nome, nome_curto: document.getElementById('f-curto').value.trim() || null, cargo: document.getElementById('f-cargo').value, categoria: document.getElementById('f-cat').value.trim() || null, turma: document.getElementById('f-turma').value.trim() || 'B',
-      nascimento: document.getElementById('f-nasc').value || null, cpf: document.getElementById('f-cpf').value.trim() || null, rg: document.getElementById('f-rg').value.trim() || null, a_bordo: document.getElementById('f-bordo').checked };
+      a_bordo: document.getElementById('f-bordo').checked };
+    if (docs) Object.assign(dados, { nascimento: document.getElementById('f-nasc').value || null, cpf: document.getElementById('f-cpf').value.trim() || null, rg: document.getElementById('f-rg').value.trim() || null });
     let r;
     if (novo) {
       let nid = slug(nome), k = 2; while (S.tripTodos.some(x => x.id === nid)) nid = slug(nome) + '-' + k++;
-      r = await sb.from('tripulantes').insert({ id: nid, ...dados, ativo: true, ordem: 50 + S.trip.length, pendencias: 'Sem assinatura cadastrada' });
-    } else r = await sb.from('tripulantes').update(dados).eq('id', t.id);
+      r = await salvarTrip(nid, { ...dados, ativo: true, ordem: 50 + S.tripTodos.length, pendencias: 'Sem assinatura cadastrada' }, true);
+    } else r = await salvarTrip(t.id, dados);
     if (r.error) return toast(r.error.message);
     toast(novo ? 'Tripulante cadastrado' : 'Salvo'); location.hash = 'tripulantes';
   };
   const ds = document.getElementById('f-desemb');
-  if (ds) ds.onclick = async () => { if (!confirm(`${t.nome} sai da turma? Os certificados continuam guardados.`)) return; const r = await sb.from('tripulantes').update({ ativo: false, a_bordo: false }).eq('id', t.id); toast(r.error ? r.error.message : 'Marcado como fora da turma'); location.hash = 'tripulantes'; };
+  if (ds) ds.onclick = async () => { if (!confirm(`${t.nome} sai da turma? Os certificados continuam guardados.`)) return; const r = await salvarTrip(t.id, { ativo: false, a_bordo: false }); toast(r.error ? r.error.message : 'Marcado como fora da turma'); location.hash = 'tripulantes'; };
   const ra = document.getElementById('f-reativar');
-  if (ra) ra.onclick = async () => { const r = await sb.from('tripulantes').update({ ativo: true }).eq('id', t.id); toast(r.error ? r.error.message : 'Reativado'); location.hash = 'tripulantes'; };
+  if (ra) ra.onclick = async () => { const r = await salvarTrip(t.id, { ativo: true }); toast(r.error ? r.error.message : 'Reativado'); location.hash = 'tripulantes'; };
 }
 
 // ---------- Mais ----------
