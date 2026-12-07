@@ -10,7 +10,19 @@ const colsValidas = () => C.S.cols.filter(c => c.certificado && c.certificado.tr
 const ext = n => (n.match(/\.([a-z0-9]+)$/i)?.[1] || 'pdf').toLowerCase();
 const tipoMime = f => f.type || (ext(f.name) === 'pdf' ? 'application/pdf' : 'image/jpeg');
 
-// PDFs digitais têm texto: manda só o texto para a IA (bem mais barato). Escaneado ou foto vai como imagem.
+// O texto embutido no PDF às vezes sai picado (ex.: Chouest Academy: "U g oF e r n a n d e z", "NR34-Bási").
+// Nesses casos é melhor mandar o próprio PDF (a IA vê a página) do que um texto embaralhado.
+const STOP = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'para', 'com', 'por', 'que', 'se', 'ao', 'os', 'as', 'um', 'uma', 'the', 'of', 'and', 'to', 'in', 'for', 'is', 'on', 'certificado', 'curso', 'certificate', 'validade', 'data', 'nome', 'horas']);
+function textoBom(txt) {
+  const pal = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(t => /[a-z]/.test(t));
+  if (pal.length < 20) return false;                                        // pouco texto: escaneado
+  const unit = pal.filter(t => t.length === 1).length / pal.length;         // letras soltas
+  const stop = pal.filter(t => t.length > 1 && STOP.has(t)).length / pal.length;   // palavras comuns inteiras
+  const longas = pal.filter(t => t.length >= 14).length / pal.length;       // palavras grudadas
+  return unit <= 0.25 && stop >= 0.06 && longas <= 0.15;
+}
+
+// PDFs digitais com texto bom: manda só o texto para a IA (bem mais barato). Escaneado, foto ou texto picado vai como imagem.
 async function textoDoPdf(arquivo) {
   try {
     const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
@@ -21,8 +33,7 @@ async function textoDoPdf(arquivo) {
       const pg = await doc.getPage(i);
       txt += (await pg.getTextContent()).items.map(it => it.str).join(' ') + '\n';
     }
-    const letras = (txt.match(/[A-Za-zÀ-ú]/g) || []).length;
-    return letras >= 120 ? txt.slice(0, 6000) : null;
+    return textoBom(txt) ? txt.slice(0, 6000) : null;
   } catch { return null; }
 }
 
@@ -50,12 +61,13 @@ function opcoesTrip(sel) {
 function opcoesCol(sel) {
   const grupos = {};
   colsValidas().forEach(c => (grupos[c.grupo || 'Outros'] ||= []).push(c));
-  return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('');
+  return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Fora da planilha"><option value="EXTRA" ${sel === 'EXTRA' ? 'selected' : ''}>Outro documento (vai para “Outros documentos”)</option></optgroup>`;
 }
 
 function htmlFila() {
   if (!FILA.length) return '';
-  return `<div class="cap">Para conferir (${FILA.length})</div>` + FILA.map(x => {
+  const prontos = FILA.filter(x => x.estado === 'pronto').length;
+  return `<div class="cap" style="display:flex;align-items:center;justify-content:space-between">Para conferir (${FILA.length})${prontos > 1 ? `<button class="btn sm" id="salvar-todos" style="text-transform:none;letter-spacing:0">Salvar todos (${prontos})</button>` : ''}</div>` + FILA.map(x => {
     const { esc } = C;
     if (x.estado === 'enviando' || x.estado === 'lendo') return `<div class="card fila"><div class="item"><span class="spin"></span><div class="tx"><div class="a">${esc(x.arquivo.name)}</div><div class="b">${x.estado === 'enviando' ? 'Enviando…' : 'Lendo o certificado…'}</div></div></div></div>`;
     const f = x.f, col = C.S.cols.find(c => c.coluna === f.col);
@@ -66,6 +78,7 @@ function htmlFila() {
       ${x.obs ? `<div class="aviso">${esc(x.obs)}</div>` : ''}
       <label>Tripulante</label><select data-k="trip">${opcoesTrip(f.trip)}</select>
       <label>Certificado</label><select data-k="col">${opcoesCol(f.col)}</select>
+      ${f.col === 'EXTRA' ? `<label>Nome do documento</label><input data-k="titulo" value="${esc(f.titulo || '')}" placeholder="ex.: Saúde Mental, Permissão de Trabalho">` : ''}
       <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Emissão</label><input type="date" data-k="emissao" value="${f.emissao || ''}"></div>
       <div style="flex:1;min-width:0"><label>Validade${semVal ? ' (não vence)' : ''}</label><input type="date" data-k="validade" value="${f.validade || ''}" ${f.indet ? 'disabled' : ''}></div></div>
       <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" data-k="indet" ${f.indet ? 'checked' : ''} style="width:auto;height:auto"> Validade indeterminada</label>
@@ -102,6 +115,14 @@ function ligarFila() {
     redesenharFila();
   });
   document.querySelectorAll('[data-salvar]').forEach(b => b.onclick = () => salvar(FILA.find(y => y.id === +b.dataset.salvar)));
+  const st = document.getElementById('salvar-todos');
+  if (st) st.onclick = async () => {
+    st.disabled = true;
+    let ok = 0;
+    for (const x of FILA.filter(y => y.estado === 'pronto')) if (await salvar(x, true)) ok++;
+    C.toast(`${ok} salvo(s)${FILA.length ? ` · ${FILA.length} para conferir` : ''}`);
+    await C.carregarCert(); C.redesenhar();
+  };
 }
 
 export function ligarDrop() {
@@ -173,7 +194,8 @@ async function ler(x, preTrip) {
     if (error) { let msg = error.message; try { const j = await error.context.json(); msg = j.erro || msg; } catch {} throw new Error(msg); }
     if (!data || data.erro) throw new Error(data?.erro || 'sem resposta');
     const trip = C.S.trip.some(t => t.id === data.tripulante_id) ? data.tripulante_id : acharTrip(data.nome_no_documento);
-    x.f = { trip: trip || preTrip || '', col: colsValidas().some(c => c.coluna === data.coluna) ? data.coluna : '', emissao: data.emissao || '', validade: data.validade || '', indet: !!data.indeterminado, numero: data.numero || '' };
+    const naPlanilha = colsValidas().some(c => c.coluna === data.coluna);
+    x.f = { trip: trip || preTrip || '', col: naPlanilha ? data.coluna : (data.tipo_no_documento ? 'EXTRA' : ''), titulo: naPlanilha ? '' : String(data.tipo_no_documento || '').replace(/\s+/g, ' ').trim().slice(0, 90), emissao: data.emissao || '', validade: data.validade || '', indet: !!data.indeterminado, numero: data.numero || '' };
     x.conf = data.confianca; x.obs = data.observacao; x.nomeDoc = data.nome_no_documento; x.tipoDoc = data.tipo_no_documento;
     if (preTrip && trip && trip !== preTrip) x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || '');
   } catch (e) {
@@ -182,13 +204,16 @@ async function ler(x, preTrip) {
   x.estado = 'pronto'; redesenharFila();
 }
 
-async function salvar(x) {
+async function salvar(x, lote = false) {
   const { sb, R, toast } = C;
   const f = x.f;
-  const t = C.S.trip.find(y => y.id === f.trip), col = C.S.cols.find(c => c.coluna === f.col);
-  if (!t || !col) return toast('Escolha o tripulante e o certificado');
-  if (!f.indet && !f.validade && !col.sem_validade) return toast('Informe a validade ou marque indeterminada');
-  if (col.sem_validade && !f.emissao && !f.validade) return toast('Informe a data de emissão');
+  const extra = f.col === 'EXTRA';
+  const t = C.S.trip.find(y => y.id === f.trip), col = extra ? { coluna: 'EXTRA' } : C.S.cols.find(c => c.coluna === f.col);
+  const aviso = m => { if (lote) { x.erro = m + '.'; redesenharFila(); } else toast(m); return false; };
+  if (!t || !col) return aviso('Escolha o tripulante e o certificado');
+  if (extra && !(f.titulo || '').trim()) return aviso('Escreva o nome do documento');
+  if (!extra && !f.indet && !f.validade && !col.sem_validade) return aviso('Informe a validade ou marque indeterminada');
+  if (!extra && col.sem_validade && !f.emissao && !f.validade) return aviso('Informe a data de emissão');
   x.estado = 'salvando'; redesenharFila();
   try {
     // 1. arquivo: se o envio para leitura falhou, sobe agora
@@ -198,23 +223,25 @@ async function salvar(x) {
       if (up.error) throw up.error;
     }
     const ref = f.validade || f.emissao || R.iso(R.hoje());
-    const legivel = caminhoPadrao({ coluna: col.coluna, validade: f.indet ? null : f.validade, atual: true, caminho: x.arquivo.name }, t).nome
+    const legivel = caminhoPadrao({ coluna: col.coluna, validade: f.indet ? null : f.validade, atual: true, caminho: x.arquivo.name, nome_original: extra ? f.titulo : x.arquivo.name }, t).nome
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-. ()]+/g, ' ').replace(/\s+/g, ' ').trim();
     const destino = `${t.id}/${col.coluna}/${ref}_${Date.now().toString(36)} ${legivel}`;
     const mv = await sb.storage.from('certificados').move(x.caminho, destino);
     if (mv.error) throw mv.error;
     x.caminho = null;
     // 2. versões anteriores: as do Oscar ficam guardadas; as dos outros são substituídas
-    const { data: velhos } = await sb.from('cert_arquivos').select('*').eq('tripulante_id', t.id).eq('coluna', col.coluna).eq('atual', true);
+    let { data: velhos } = await sb.from('cert_arquivos').select('*').eq('tripulante_id', t.id).eq('coluna', col.coluna).eq('atual', true);
+    if (extra) velhos = (velhos || []).filter(v => (v.nome_original || '').trim().toLowerCase() === f.titulo.trim().toLowerCase());   // outro documento: só substitui o de mesmo nome
     if (velhos?.length) {
-      if (t.id === OSCAR) await sb.from('cert_arquivos').update({ atual: false }).eq('tripulante_id', t.id).eq('coluna', col.coluna);
+      if (t.id === OSCAR) await sb.from('cert_arquivos').update({ atual: false }).in('id', velhos.map(v => v.id));
       else {
         await sb.storage.from('certificados').remove(velhos.map(v => v.caminho));
-        await sb.from('cert_arquivos').delete().eq('tripulante_id', t.id).eq('coluna', col.coluna);
+        await sb.from('cert_arquivos').delete().in('id', velhos.map(v => v.id));
       }
     }
-    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destino, nome_original: x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email() });
+    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destino, nome_original: extra ? f.titulo.trim() : x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email() });
     if (r.error) throw r.error;
+    if (extra) { FILA.splice(FILA.indexOf(x), 1); if (!lote) { toast(`${f.titulo} de ${t.nome.split(' ')[0]} salvo`); await C.carregarCert(); C.redesenhar(); } return true; }
     // 3. planilha geral
     const dataValor = col.sem_validade ? (f.emissao || f.validade) : f.validade;
     const valor = f.indet ? 'Indeter.' : R.br(R.d(dataValor));
@@ -223,11 +250,11 @@ async function salvar(x) {
     const agora = new Date();
     await sb.from('planilha_meta').upsert({ chave: 'ultima_atualizacao', valor: `Última atualização: ${R.br(agora)} ${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}` });
     FILA.splice(FILA.indexOf(x), 1);
-    toast(`${col.certificado.split(' - ')[0]} de ${t.nome.split(' ')[0]} salvo`);
-    await C.carregarCert();
-    C.redesenhar();
+    if (!lote) { toast(`${col.certificado.split(' - ')[0]} de ${t.nome.split(' ')[0]} salvo`); await C.carregarCert(); C.redesenhar(); }
+    return true;
   } catch (e) {
     x.estado = 'pronto'; x.erro = 'Não salvou: ' + (e.message || e) + '.'; redesenharFila();
+    return false;
   }
 }
 
