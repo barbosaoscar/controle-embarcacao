@@ -9,6 +9,7 @@ import * as TC from './tripcerts.js';
 import * as CP from './capa.js';
 import * as PZ from './pasta.js';
 import * as AS from './assinaturas.js';
+import * as EN from './encerrar.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -155,7 +156,7 @@ async function rotear() {
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -247,7 +248,7 @@ function linhaRotina(o, h) {
   const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
   const extra = [o.codigo, o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : '';
+  const link = o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
@@ -671,7 +672,7 @@ function telaMais() {
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
   ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais')])}
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
-  ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
+  ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque', '#encerrar'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-soon]').forEach(a => { if (a.dataset.soon) a.onclick = () => toast(a.dataset.soon + ': chega nas próximas versões'); });

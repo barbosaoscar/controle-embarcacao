@@ -5,7 +5,7 @@ export function initManuais(ctx) { C = ctx; }
 
 // Formulários que o app gera (ou vai gerar): acompanhados por padrão para avisar quando o modelo mudar.
 const PADRAO = ['1791', '4425', '6302', '2085', '2231', '2043', '2071', '1763'];
-const pt = s => String(s || '').split(/\s*\|\|\s*/)[0].trim();
+export const pt = s => String(s || '').split(/\s*\|\|\s*/)[0].trim();
 
 function dataISO(v, XLSX) {
   if (v == null || v === '') return null;
@@ -41,7 +41,7 @@ export function lerManuais(XLSX, buf) {
   return [...out.values()];
 }
 
-async function todos() {
+export async function todos() {
   const lista = [];
   for (let i = 0; ; i += 1000) {
     const { data, error } = await C.sb.from('manuais').select('*').order('doc_no').range(i, i + 999);
@@ -51,7 +51,7 @@ async function todos() {
   return lista;
 }
 
-async function importar(file) {
+export async function importar(file) {
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
   const novos = lerManuais(XLSX, await file.arrayBuffer());
   if (!novos.length) throw new Error('Nenhum documento encontrado');

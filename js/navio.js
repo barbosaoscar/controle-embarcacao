@@ -44,7 +44,7 @@ export function lerPlanilha(XLSX, buf) {
   return out;
 }
 
-async function importar(file) {
+export async function importar(file) {
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
   const itens = lerPlanilha(XLSX, await file.arrayBuffer());
   if (!itens.length) throw new Error('Nenhum certificado encontrado na planilha');

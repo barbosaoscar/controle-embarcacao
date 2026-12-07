@@ -108,6 +108,8 @@ export const ROTINAS = [
   { id: 'tbt-embarque', titulo: 'TBT novos procedimentos do embarque', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-coz', titulo: 'Lançar pratos extras – cozinheiros', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-reemb', titulo: 'Lançar pratos extras para reembolso', tipo: 'fim', grupo: 'Final do embarque' },
+  { id: 'email-procedimentos', titulo: 'E-mail dos procedimentos revisados no embarque', tipo: 'fim', grupo: 'Final do embarque', rota: 'encerrar' },
+  { id: 'email-cert-navio', titulo: 'E-mail dos certificados do barco a vencer', tipo: 'fim', grupo: 'Final do embarque', rota: 'encerrar' },
   { id: 'pob', titulo: 'POB final do embarque no Drive', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'budget', titulo: 'Solicitar reembolso do budget p/ próxima turma', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'lvs-cozinha', titulo: 'LVs da cozinha', tipo: 'fim', grupo: 'Final do embarque' },
