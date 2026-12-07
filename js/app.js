@@ -32,10 +32,14 @@ function parseValor(v) {
   const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
 }
-// Regra do Oscar: a NR-34 Condições e Meio Ambiente - Admissional pode vencer sem problema
-// enquanto houver a reciclagem válida (NR-30 e 34 Periódico).
+// Certificados que podem vencer enquanto houver a reciclagem NR-30 e 34 Periódico válida (regras do Oscar):
+// NR-34 Condições e Meio Ambiente - Admissional (BQ) e NR-30 sozinha - treinamento inicial (BM)
+function coberto_pela_reciclagem(c) {
+  const n = c?.certificado || '';
+  return c?.coluna === 'BQ' || c?.coluna === 'BM' || /admissional/i.test(n) || (/NR-?\s?30/i.test(n) && !/34/.test(n) && /inicial/i.test(n));
+}
 function substituido(c) {
-  if (!/admissional/i.test(c?.certificado || '')) return false;
+  if (!coberto_pela_reciclagem(c)) return false;
   const venc = c.validade ? R.d(c.validade) : parseValor(c.valor);
   if (venc && venc >= R.hoje()) return false;          // admissional ainda válida: mostra normal
   return S.cert.some(x => x.tripulante_id === c.tripulante_id && /peri[oó]dico/i.test(x.certificado) && (() => { const d = x.validade ? R.d(x.validade) : parseValor(x.valor); return d && d >= R.hoje(); })());

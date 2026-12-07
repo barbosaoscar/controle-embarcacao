@@ -83,7 +83,7 @@ function status(c, col, todos) {
   if (!dt) return { cls: 'n', txt: v };
   if (col?.sem_validade) return { cls: 'n', txt: R.br(dt) };
   const d = R.difDias(R.hoje(), dt);
-  if (d < 0 && /admissional/i.test(c.certificado || '') && todos.some(x => /peri[oó]dico/i.test(x.certificado) && (() => { const y = x.validade ? R.d(x.validade) : pd(x.valor); return y && y >= R.hoje(); })())) return { cls: 'o', txt: 'ok (reciclagem)' };
+  if (d < 0 && (c.coluna === 'BQ' || c.coluna === 'BM' || /admissional/i.test(c.certificado || '') || (/NR-?\s?30/i.test(c.certificado || '') && !/34/.test(c.certificado || '') && /inicial/i.test(c.certificado || ''))) && todos.some(x => /peri[oó]dico/i.test(x.certificado) && (() => { const y = x.validade ? R.d(x.validade) : pd(x.valor); return y && y >= R.hoje(); })())) return { cls: 'o', txt: 'ok (reciclagem)' };
   return { cls: d < 0 ? 'v' : d <= 90 ? 'a' : 'o', txt: (d < 0 ? 'vencido ' : 'val. ') + R.br(dt) };
 }
 
