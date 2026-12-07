@@ -2,6 +2,6 @@ requests
 openpyxl
 python-docx
 pdfplumber
-pypdf
+pypdf>=6,<8
 reportlab
 Pillow

@@ -97,7 +97,8 @@ def carimbar(pdf_in, pdf_out, itens):
     """itens: (pagina, cx, cy, altura, caminho_png) com origem no topo-esquerdo."""
     r = PdfReader(pdf_in)
     w = PdfWriter()
-    for i, pg in enumerate(r.pages):
+    for i, pg0 in enumerate(r.pages):
+        pg = w.add_page(pg0)   # pypdf 7: a página precisa estar no writer antes de mesclar
         meus = [x for x in itens if x[0] == i and x[4] and os.path.exists(x[4])]
         if meus:
             W, H = float(pg.mediabox.width), float(pg.mediabox.height)
@@ -110,7 +111,6 @@ def carimbar(pdf_in, pdf_out, itens):
             c.save()
             buf.seek(0)
             pg.merge_page(PdfReader(buf).pages[0])
-        w.add_page(pg)
     w.write(pdf_out)
 
 
