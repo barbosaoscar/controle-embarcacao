@@ -224,3 +224,4 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
   body.imprimindo-qr .visor-topo{display:none}
   body.imprimindo-qr .qr-cartao{box-shadow:none;border:1px solid #ccc}
 }
+.qr-pin{margin-top:14px;padding-top:12px;border-top:1px solid #E3E6EA;font-size:12.5px;color:#333}

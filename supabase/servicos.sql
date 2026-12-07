@@ -206,3 +206,58 @@ create index if not exists tl_trip on public.tripulante_links (tripulante_id);
 alter table public.tripulante_links enable row level security;
 drop policy if exists tl_bordo on public.tripulante_links;
 create policy tl_bordo on public.tripulante_links for all using (public.is_bordo()) with check (public.is_bordo());
+
+-- ---------- v1.26: PIN dos documentos pessoais na pasta do QR ----------
+-- O QR mostra só certificados/ASO/vacinas/CIR. RG, CPF, título, passaporte etc. só com o PIN do tripulante.
+create extension if not exists pgcrypto with schema extensions;
+create table if not exists public.tripulante_pin (
+  tripulante_id text primary key references public.tripulantes(id) on delete cascade,
+  pin_hash text not null,
+  erros int default 0,
+  bloqueado_ate timestamptz,
+  definido_em timestamptz default now()
+);
+alter table public.tripulante_pin enable row level security;   -- sem políticas: só as funções abaixo mexem
+
+create or replace function public.definir_pin(p_trip text, p_pin text)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not public.is_bordo() then raise exception 'sem permissão'; end if;
+  if p_pin !~ '^[0-9]{4,6}$' then raise exception 'O PIN deve ter de 4 a 6 números'; end if;
+  insert into public.tripulante_pin (tripulante_id, pin_hash, erros, bloqueado_ate, definido_em)
+  values (p_trip, extensions.crypt(p_pin, extensions.gen_salt('bf')), 0, null, now())
+  on conflict (tripulante_id) do update set pin_hash = excluded.pin_hash, erros = 0, bloqueado_ate = null, definido_em = now();
+end $$;
+revoke all on function public.definir_pin(text, text) from public;
+grant execute on function public.definir_pin(text, text) to authenticated;
+
+create or replace function public.tem_pin(p_trip text)
+returns boolean language sql security definer set search_path = public as $$
+  select public.is_bordo() and exists (select 1 from public.tripulante_pin where tripulante_id = p_trip);
+$$;
+revoke all on function public.tem_pin(text) from public;
+grant execute on function public.tem_pin(text) to authenticated;
+
+-- Usada só pela Edge Function pasta-tripulante (chave de serviço). 5 erros = bloqueio de 15 minutos.
+create or replace function public.pasta_conferir_pin(p_token text, p_pin text)
+returns text language plpgsql security definer set search_path = public, extensions as $$
+declare v_trip text; r public.tripulante_pin;
+begin
+  select tripulante_id into v_trip from public.tripulante_links where token = p_token and ativo;
+  if v_trip is null then return 'link'; end if;
+  select * into r from public.tripulante_pin where tripulante_id = v_trip;
+  if r is null then return 'sem_pin'; end if;
+  if r.bloqueado_ate is not null and r.bloqueado_ate > now() then return 'bloqueado'; end if;
+  if extensions.crypt(coalesce(p_pin, ''), r.pin_hash) = r.pin_hash then
+    update public.tripulante_pin set erros = 0, bloqueado_ate = null where tripulante_id = v_trip;
+    return 'ok';
+  end if;
+  if r.erros + 1 >= 5 then
+    update public.tripulante_pin set erros = 0, bloqueado_ate = now() + interval '15 minutes' where tripulante_id = v_trip;
+    return 'bloqueado';
+  end if;
+  update public.tripulante_pin set erros = r.erros + 1 where tripulante_id = v_trip;
+  return 'errado:' || (5 - r.erros - 1);
+end $$;
+revoke all on function public.pasta_conferir_pin(text, text) from public, anon, authenticated;
+grant execute on function public.pasta_conferir_pin(text, text) to service_role;

@@ -51,7 +51,19 @@ export async function abrirQr(t) {
       <div class="qr-img">${await qrSvg(url, 6)}</div>
       <div class="qr-txt">Aponte a câmera do celular para ver e baixar os seus documentos.</div>
       <div class="qr-botoes noprint"><button class="btn sm" id="qr-copiar">Copiar link</button>${navigator.share ? '<button class="btn sm ghost" id="qr-enviar">Enviar</button>' : ''}<button class="btn sm ghost" id="qr-imprimir">Imprimir</button></div>
+      <div class="qr-pin noprint"><b>Documentos pessoais</b> (RG, CPF, passaporte…): <span id="qr-pin-st">…</span><br><button class="btn sm" id="qr-pin" style="margin-top:8px">Definir PIN</button></div>
       <button class="link noprint" id="qr-novo" style="margin-top:10px;font-size:12px;color:#8A95A3">Gerar QR novo (o antigo para de funcionar)</button>`;
+    const pinSt = async () => { const { data } = await C.sb.rpc('tem_pin', { p_trip: t.id }); ov.querySelector('#qr-pin-st').textContent = data ? 'protegidos por PIN ✓' : 'sem PIN (ninguém vê pelo QR)'; ov.querySelector('#qr-pin').textContent = data ? 'Trocar PIN' : 'Definir PIN'; };
+    pinSt();
+    ov.querySelector('#qr-pin').onclick = async () => {
+      const p1 = prompt(`PIN de ${TC.nomeCurto(t)} para os documentos pessoais (4 a 6 números). Combine com o tripulante:`);
+      if (p1 === null) return;
+      if (!/^\d{4,6}$/.test(p1.trim())) return toast('O PIN deve ter de 4 a 6 números');
+      if (prompt('Repita o PIN:') !== p1) return toast('Os PINs não conferem');
+      const { error } = await C.sb.rpc('definir_pin', { p_trip: t.id, p_pin: p1.trim() });
+      if (error) return toast(error.message);
+      toast('PIN salvo'); pinSt();
+    };
     ov.querySelector('#qr-copiar').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { prompt('Copie o link:', url); } };
     const en = ov.querySelector('#qr-enviar'); if (en) en.onclick = () => navigator.share({ title: 'Meus certificados', text: `Pasta de certificados – ${TC.nomeCurto(t)}`, url }).catch(() => {});
     ov.querySelector('#qr-imprimir').onclick = () => { document.body.classList.add('imprimindo-qr'); window.print(); setTimeout(() => document.body.classList.remove('imprimindo-qr'), 500); };
@@ -75,14 +87,18 @@ function status(c, col, todos) {
   return { cls: d < 0 ? 'v' : d <= 90 ? 'a' : 'o', txt: (d < 0 ? 'vencido ' : 'val. ') + R.br(dt) };
 }
 
-export async function telaPasta(token) {
+export async function telaPasta(token, pin = null) {
   const { sb, esc, app } = C;
   document.title = 'Meus certificados';
-  app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Meus certificados</div><div class="t2">Carregando…</div></header><div class="vazio"><span class="spin"></span></div></div>`;
+  if (!pin) app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Meus certificados</div><div class="t2">Carregando…</div></header><div class="vazio"><span class="spin"></span></div></div>`;
   let d;
   try {
-    const r = await sb.functions.invoke('pasta-tripulante', { body: { token } });
-    if (r.error) { let m = r.error.message; try { m = (await r.error.context.json()).erro || m; } catch {} throw new Error(m); }
+    const r = await sb.functions.invoke('pasta-tripulante', { body: { token, pin } });
+    if (r.error) {
+      let j = {}; try { j = await r.error.context.json(); } catch {}
+      if (j.erro_pin) { const m = document.getElementById('pz-pin-msg'); if (m) { m.textContent = j.erro_pin; m.style.color = '#B3261E'; } const b = document.getElementById('pz-pin-ok'); if (b) b.disabled = false; return; }
+      throw new Error(j.erro || r.error.message);
+    }
     d = r.data;
   } catch (e) {
     app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Meus certificados</div></header><div class="vazio">${esc(e.message || e)}</div></div>`;
@@ -91,27 +107,43 @@ export async function telaPasta(token) {
   const t = d.tripulante;
   if (!C.S.cols.length) C.S.cols = d.colunas;
   const porCol = Object.fromEntries(d.certificados.map(c => [c.coluna, c]));
-  const grupos = {};
-  const itens = d.arquivos.map(a => {
+  const monta = a => {
     const p = TC.caminhoPadrao(a, t);
     const col = d.colunas.find(c => c.coluna === a.coluna);
-    return { a, pasta: p.pasta.split('/').pop(), nome: p.nome, titulo: p.nome.replace(/\.\w+$/, ''), st: col ? status(porCol[a.coluna], col, d.certificados) : { cls: 'n', txt: a.validade ? 'val. ' + C.R.br(C.R.d(a.validade)) : '' } };
-  }).sort((x, y) => x.pasta.localeCompare(y.pasta) || x.nome.localeCompare(y.nome));
+    return { a, pasta: a.pessoal ? '🔓 Documentos pessoais' : p.pasta.split('/').pop(), nome: p.nome, titulo: p.nome.replace(/\.\w+$/, ''), st: col && !a.pessoal ? status(porCol[a.coluna], col, d.certificados) : { cls: 'n', txt: '' } };
+  };
+  const itens = d.arquivos.map(monta).sort((x, y) => (x.a.pessoal ? 1 : 0) - (y.a.pessoal ? 1 : 0) || x.pasta.localeCompare(y.pasta) || x.nome.localeCompare(y.nome));
+  const grupos = {};
   itens.forEach(x => (grupos[x.pasta] ||= []).push(x));
   const comArq = new Set(d.arquivos.map(a => a.coluna));
-  const semArq = d.certificados.filter(c => !comArq.has(c.coluna) && c.valor && c.valor.trim() !== '-' && d.colunas.some(k => k.coluna === c.coluna && k.certificado && k.certificado.trim() && k.coluna !== 'CT'));
+  const semArq = d.certificados.filter(c => !c.pessoal && !comArq.has(c.coluna) && c.valor && c.valor.trim() !== '-' && d.colunas.some(k => k.coluna === c.coluna && k.certificado && k.certificado.trim() && k.coluna !== 'CT'));
   const pref = TC.nomeCurto(t) + ' - ';
+  const limpaTit = x => x.titulo.replace(pref, '').replace(/\s*-\s*Val\.\s*[\d.]+$/, '');
+  const cadeado = !d.liberado && d.qtd_pessoais > 0
+    ? `<div class="cap">🔒 Documentos pessoais (${d.qtd_pessoais})</div><div class="card"><div class="form">${d.tem_pin
+        ? `<div class="muted">RG, CPF, título, passaporte e outros documentos pessoais. Só você pode abrir, com o seu PIN.</div>
+           <div style="display:flex;gap:8px"><input id="pz-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="PIN (4 a 6 números)" style="flex:1"><button class="btn" id="pz-pin-ok" style="flex:none">Abrir</button></div>
+           <div id="pz-pin-msg" class="muted"></div>`
+        : '<div class="muted">Seus documentos pessoais ficam protegidos por um PIN. Peça ao Imediato para cadastrar o seu.</div>'}</div></div>`
+    : '';
   app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t2">Stim Star Brasil · somente leitura</div><div class="t1" style="margin-top:4px">${esc(TC.nomeCurto(t))}</div>
-    <div class="t2">${esc(t.nome)} · ${itens.length} documento(s)</div>
+    <div class="t2">${esc(t.nome)} · ${itens.length} documento(s)${d.liberado ? ' · pessoais liberados' : ''}</div>
     ${itens.length ? '<div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="pz-zip">Baixar tudo (.zip)</button></div>' : ''}<div id="pz-log" class="t2" style="margin-top:6px"></div></header>
-  ${Object.entries(grupos).map(([g, xs]) => `<div class="cap">${esc(g)}</div><div class="card">${xs.map((x, i) => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(x.titulo.replace(pref, '').replace(/\s*-\s*Val\.\s*[\d.]+$/, ''))}</div></div>${x.st.txt ? `<span class="pill ${x.st.cls}">${esc(x.st.txt)}</span>` : ''}<button class="link" data-ver="${esc(x.a.caminho)}" style="font-size:18px;padding:0 6px" title="Ver">📄</button></div>`).join('')}</div>`).join('') || '<div class="vazio">Nenhum documento guardado ainda.</div>'}
+  ${Object.entries(grupos).map(([g, xs]) => `<div class="cap">${esc(g)}</div><div class="card">${xs.map(x => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(limpaTit(x))}</div></div>${x.st.txt ? `<span class="pill ${x.st.cls}">${esc(x.st.txt)}</span>` : ''}<button class="link" data-ver="${esc(x.a.caminho)}" style="font-size:18px;padding:0 6px" title="Ver">📄</button></div>`).join('')}</div>`).join('') || '<div class="vazio">Nenhum documento guardado ainda.</div>'}
   ${semArq.length ? `<div class="cap">Registrados sem PDF guardado (${semArq.length})</div><div class="card">${semArq.map(c => { const s = status(c, d.colunas.find(k => k.coluna === c.coluna), d.certificados); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(c.certificado)}</div></div>${s.txt ? `<span class="pill ${s.cls}">${esc(s.txt)}</span>` : ''}</div>`; }).join('')}</div>` : ''}
-  <div class="muted" style="padding:10px 18px">Os links valem por 1 hora: se algo não abrir, atualize a página. Para corrigir ou incluir um documento, fale com o Imediato.</div>
+  ${cadeado}
+  <div class="muted" style="padding:10px 18px">Toque no 📄 para ver, baixar ou enviar (WhatsApp, e-mail). Os links valem por 1 hora: se algo não abrir, atualize a página. Para corrigir ou incluir um documento, fale com o Imediato.</div>
   <div style="height:16px"></div></div>`;
   app.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
     const x = itens.find(y => y.a.caminho === b.dataset.ver);
     TC.verArquivo(x.a.caminho, x.titulo, { url: x.a.url });
   });
+  const ok = document.getElementById('pz-pin-ok');
+  if (ok) {
+    const inp = document.getElementById('pz-pin');
+    const enviar = () => { const v = inp.value.trim(); if (!/^\d{4,6}$/.test(v)) { document.getElementById('pz-pin-msg').textContent = 'O PIN tem de 4 a 6 números.'; return; } ok.disabled = true; document.getElementById('pz-pin-msg').textContent = 'Conferindo…'; telaPasta(token, v); };
+    ok.onclick = enviar; inp.onkeydown = e => { if (e.key === 'Enter') enviar(); };
+  }
   const z = document.getElementById('pz-zip');
   if (z) z.onclick = async () => {
     const lg = document.getElementById('pz-log');
@@ -120,7 +152,8 @@ export async function telaPasta(token) {
     let n = 0;
     for (const x of itens) {
       if (!x.a.url) continue;
-      try { zip.file(`${x.pasta}/${x.nome}`, await (await fetch(x.a.url)).blob()); } catch {}
+      const pasta = x.a.pessoal ? 'Documentos pessoais' : x.pasta;
+      try { zip.file(`${pasta}/${x.nome}`, await (await fetch(x.a.url)).blob()); } catch {}
       lg.textContent = `${++n}/${itens.length}`;
     }
     lg.textContent = 'Compactando…';

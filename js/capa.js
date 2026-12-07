@@ -28,7 +28,7 @@ function htmlCapa(t, qr) {
   const obs = certs.find(c => c.coluna === 'CT' && c.valor && c.valor !== '-');
   return `<section class="capa">
     <div class="capa-topo">${qr ? `<div class="capa-qr">${qr}<span>Minha pasta</span></div>` : ''}<div class="capa-barco">STIM STAR BRASIL</div><div class="capa-nome">${esc(t.nome.toUpperCase())}</div>
-      <div class="capa-sub">${esc(t.cargo)}${t.categoria ? ' · ' + esc(t.categoria) : ''} · Turma ${esc(t.turma || 'B')}</div></div>
+      <div class="capa-sub">${esc(t.categoria || t.cargo)} / ${esc(t.cargo)} · Turma ${esc(t.turma || 'B')}</div></div>
     <div class="capa-info"><div><b>Controle de Certificados impresso em:</b><br><span class="capa-data">${R.br(R.hoje())}</span></div>
       <div class="capa-leg"><b>LEGENDA</b><span class="cg">Verde</span> vence nos próximos 2 a 3 meses<br><span class="ca">Amarelo</span> vence nos próximos 30 dias<br><span class="cv">Vermelho</span> vencido</div></div>
     ${grupos.map(({ g, linhas }) => `<div class="capa-grupo">${esc(TITULO[g] || g)}</div>
