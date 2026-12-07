@@ -16,7 +16,7 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
 const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
-queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast }));
+queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
@@ -30,13 +30,16 @@ function parseValor(v) {
   const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
 }
+// Regra do Oscar: a NR-34 Condições e Meio Ambiente - Admissional pode vencer sem problema
+// enquanto houver a reciclagem válida (NR-30 e 34 Periódico).
 function substituido(c) {
-  // NR-34 Admissional é substituído pelo Periódico (regra combinada)
   if (!/admissional/i.test(c?.certificado || '')) return false;
-  return S.cert.some(x => x.tripulante_id === c.tripulante_id && /peri[oó]dico/i.test(x.certificado) && x.validade && R.d(x.validade) >= R.hoje());
+  const venc = c.validade ? R.d(c.validade) : parseValor(c.valor);
+  if (venc && venc >= R.hoje()) return false;          // admissional ainda válida: mostra normal
+  return S.cert.some(x => x.tripulante_id === c.tripulante_id && /peri[oó]dico/i.test(x.certificado) && (() => { const d = x.validade ? R.d(x.validade) : parseValor(x.valor); return d && d >= R.hoje(); })());
 }
 function situacao(c, col) {
-  if (c && substituido(c)) return { cls: '', txt: 'substituído' };
+  if (c && substituido(c)) return { cls: 'o', txt: 'ok (reciclagem)' };
   const v = (c?.valor || '').trim();
   if (!v) return { cls: '', txt: '' };
   if (v === '-') return { cls: '', txt: '–' };
