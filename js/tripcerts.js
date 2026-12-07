@@ -39,8 +39,8 @@ export function htmlDrop(preTrip) {
   return `<div class="drop" id="drop" data-pre="${preTrip ? C.esc(preTrip) : ''}">
     <div style="font-size:26px">📄</div>
     <div style="font-weight:600">Arraste os certificados aqui</div>
-    <div class="muted">ou toque para escolher · PDF ou foto · vários de uma vez</div>
-    <input type="file" id="drop-arq" accept="application/pdf,image/*" multiple style="display:none"></div>
+    <div class="muted">ou toque para escolher · PDF, foto ou pacote .zip · vários de uma vez</div>
+    <input type="file" id="drop-arq" accept="application/pdf,image/*,.zip" multiple style="display:none"></div>
   <div id="fila">${htmlFila()}</div>`;
 }
 
@@ -117,6 +117,19 @@ export function ligarDrop() {
 }
 
 async function receber(arquivos, preTrip) {
+  const zips = arquivos.filter(f => /\.zip$/i.test(f.name));
+  if (zips.length) {
+    if (C.S.papel !== 'admin') C.toast('Pacotes .zip só pelo login do Imediato');
+    else {
+      const el = document.getElementById('fila');
+      el.insertAdjacentHTML('afterbegin', '<div class="card"><div class="form"><b>Importando pacotes…</b><div id="log-zip" class="muted" style="white-space:pre-line;max-height:200px;overflow:auto"></div></div></div>');
+      const lg = document.getElementById('log-zip');
+      try { const n = await importarPacotes(zips, m => { lg.textContent += m + '\n'; lg.scrollTop = 1e6; }); C.toast(`${n} arquivo(s) importado(s)`); C.redesenhar(); }
+      catch (e) { lg.textContent += 'Erro: ' + (e.message || e); }
+    }
+    arquivos = arquivos.filter(f => !zips.includes(f));
+    if (!arquivos.length) return;
+  }
   const ok = arquivos.filter(f => /pdf|image/.test(tipoMime(f)));
   if (ok.length < arquivos.length) C.toast('Só PDF ou foto. Os outros arquivos foram ignorados.');
   for (const arquivo of ok) {
@@ -206,9 +219,11 @@ async function salvar(x) {
 }
 
 export async function abrirArquivo(caminho) {
+  // iPhone bloqueia janela aberta depois de esperar a internet: abre a aba já no toque e só depois põe o endereço
+  const janela = window.open('', '_blank');
   const { data, error } = await C.sb.storage.from('certificados').createSignedUrl(caminho, 600);
-  if (error) return C.toast(error.message);
-  window.open(data.signedUrl, '_blank');
+  if (error) { if (janela) janela.close(); return C.toast(error.message); }
+  if (janela) janela.location.href = data.signedUrl; else location.href = data.signedUrl;
 }
 
 export async function versoes(tripId) {
@@ -275,7 +290,8 @@ export async function baixarTodos(t) {
 // Pasta de toda a tripulação ativa, uma pasta por tripulante (sem os seus históricos)
 export async function baixarTodosTripulantes(log) {
   const { sb, R } = C;
-  const { data } = await sb.from('cert_arquivos').select('*').eq('atual', true);
+  const data = [];
+  for (let i = 0; ; i += 1000) { const r = await sb.from('cert_arquivos').select('*').eq('atual', true).order('id').range(i, i + 999); data.push(...(r.data || [])); if (!r.data || r.data.length < 1000) break; }
   const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
   const zip = new JSZip();
   for (const t of C.S.trip) {
@@ -309,7 +325,7 @@ export async function importarPacotes(arquivos, log) {
       linhas.push({ tripulante_id: t, coluna: it.coluna, caminho, nome_original: it.titulo, validade: it.validade, atual: it.atual, enviado_por: 'importação' });
       if (++n % 10 === 0) log(`  ${n}/${man.itens.length}`);
     }
-    await sb.from('cert_arquivos').delete().eq('tripulante_id', t).in('caminho', linhas.map(l => l.caminho));
+    await sb.from('cert_arquivos').delete().eq('tripulante_id', t).eq('enviado_por', 'importação');
     for (let i = 0; i < linhas.length; i += 200) { const r = await sb.from('cert_arquivos').insert(linhas.slice(i, i + 200)); if (r.error) log('  ' + r.error.message); }
     // liga o PDF atual a cada linha da planilha (e atualiza a validade se o arquivo for mais novo)
     for (const l of linhas.filter(l => l.atual && l.coluna !== 'EXTRA')) {

@@ -66,15 +66,31 @@ async function carregarBase() {
     S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
   }
 }
+// O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas
+async function todasLinhas(q) {
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await q().range(i, i + 999);
+    if (error) return { data: out.length ? out : null, error };
+    out.push(...data); if (data.length < 1000) break;
+  }
+  return { data: out };
+}
+const RANK = ['CMT', 'IMT', 'OQN', 'CHM', 'SCM', 'OQM', 'ELT', 'MNC', 'MNM', 'CZA', 'TAA'];
+// A bordo primeiro, de comandante a taifeiro; desembarcados embaixo
+function ordenarTrip(l) {
+  const rk = c => { const i = RANK.indexOf(c); return i < 0 ? 99 : i; };
+  return [...l].sort((a, b) => (b.a_bordo ? 1 : 0) - (a.a_bordo ? 1 : 0) || rk(a.cargo) - rk(b.cargo) || (a.ordem ?? 99) - (b.ordem ?? 99) || a.nome.localeCompare(b.nome));
+}
 async function carregarCert() {
   const tabela = S.papel === 'admin' ? 'tripulantes' : 'tripulantes_bordo';
   const [t, c, cols, meta] = await Promise.all([
     sb.from(tabela).select('*').order('ordem'),
-    sb.from('certificados').select('*'),
+    todasLinhas(() => sb.from('certificados').select('*').order('id')),
     sb.from('planilha_colunas').select('*').order('ordem'),
     sb.from('planilha_meta').select('*'),
   ]);
-  S.tripTodos = t.data || []; S.trip = S.tripTodos.filter(x => x.ativo !== false); S.cert = c.data || []; S.cols = cols.data || [];
+  S.tripTodos = ordenarTrip(t.data || []); S.trip = S.tripTodos.filter(x => x.ativo !== false); S.cert = c.data || []; S.cols = cols.data || [];
   S.meta = Object.fromEntries((meta.data || []).map(r => [r.chave, r.valor]));
 }
 async function carregarForms(e) {
@@ -465,7 +481,9 @@ async function telaTripulante(id) {
   const ordem = { v: 0, a: 1, o: 2, '': 3 };
   linhas.sort((a, b) => ordem[situacao(a.c, a.col).cls] - ordem[situacao(b.c, b.col).cls]);
   const antigas = vers.filter(v => !v.atual);
-  const outros = vers.filter(v => v.atual && v.coluna === 'EXTRA');
+  const vistos = new Set();
+  const outros = vers.filter(v => v.atual && v.coluna === 'EXTRA').filter(v => { const k = (v.nome_original || '').toLowerCase().replace(/\s*\(\d+\)\s*$/, ''); if (vistos.has(k)) return false; vistos.add(k); return true; });
+  const podeApagar = S.papel === 'admin' || t.id !== 'oscar-barbosa-dos-santos-neto';
   const nPdf = vers.filter(v => v.atual).length;
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
     <div class="t1" style="margin-top:6px">${esc(t.cargo)} ${esc(t.nome)}</div><div class="t2">${esc(t.categoria || '')}${t.cpf_mascarado ? ' · CPF ' + esc(t.cpf_mascarado) : ''} · ${nPdf} PDF(s) guardado(s)</div>
@@ -474,10 +492,20 @@ async function telaTripulante(id) {
     ${S.papel === 'admin' ? `<a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a>` : ''}</div></header>
   ${TC.htmlDrop(id)}
   <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
-  ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
+  ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.abrirArquivo(b.dataset.pdf));
+  $app.querySelectorAll('[data-apagar]').forEach(b => b.onclick = async () => {
+    const v = vers.find(x => String(x.id) === b.dataset.apagar);
+    if (!confirm(`Apagar "${v.nome_original || 'documento'}"?`)) return;
+    // apaga também cópias repetidas com o mesmo nome
+    const base = (v.nome_original || '').toLowerCase().replace(/\s*\(\d+\)\s*$/, '');
+    const iguais = vers.filter(x => x.atual && x.coluna === 'EXTRA' && (x.nome_original || '').toLowerCase().replace(/\s*\(\d+\)\s*$/, '') === base);
+    await sb.storage.from('certificados').remove(iguais.map(x => x.caminho));
+    const { error } = await sb.from('cert_arquivos').delete().in('id', iguais.map(x => x.id));
+    toast(error ? error.message : 'Apagado'); telaTripulante(id);
+  });
   const z = document.getElementById('zip'); if (z) z.onclick = () => TC.baixarTodos(t);
   TC.ligarDrop();
 }
@@ -520,13 +548,17 @@ async function servicosIndicados() {
 const CARGOS = ['CMT', 'IMT', 'OQN', 'CHM', 'SCM', 'OQM', 'ELT', 'MNC', 'MNM', 'CZA', 'TAA', 'Outro'];
 async function telaTripulantes() {
   await carregarCert();
-  const ativos = S.tripTodos.filter(t => t.ativo !== false), inativos = S.tripTodos.filter(t => t.ativo === false);
+  const ativos = S.tripTodos.filter(t => t.ativo !== false);
+  const bordo = ativos.filter(t => t.a_bordo), desemb = ativos.filter(t => !t.a_bordo), inativos = S.tripTodos.filter(t => t.ativo === false);
+  const linha = t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><a class="tx" style="text-decoration:none;color:inherit" href="#tripform/${encodeURIComponent(t.id)}"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''} · editar</div></a><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`;
   $app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a><div class="t1" style="margin-top:6px">Tripulantes</div><div class="t2">Marque quem está a bordo: isso define quem entra nos formulários</div>
     <div style="margin-top:12px"><a class="btn sm" style="background:#fff;color:var(--navy)" href="#tripform/novo">+ Novo tripulante</a></div></header>
-  <div class="card">${ativos.map(t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><a class="tx" style="text-decoration:none;color:inherit" href="#tripform/${encodeURIComponent(t.id)}"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''} · editar</div></a><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`).join('')}</div>
-  ${inativos.length ? `<div class="cap">Desembarcados / fora da turma (${inativos.length})</div><div class="card">${inativos.map(t => `<a class="item" style="text-decoration:none;color:#8A95A3" href="#tripform/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div></div></a>`).join('')}</div>` : ''}
+  <div class="cap">A bordo (${bordo.length})</div>
+  <div class="card">${bordo.map(linha).join('') || '<div class="vazio">Ninguém marcado a bordo.</div>'}</div>
+  ${desemb.length ? `<div class="cap">Desembarcados / outras turmas (${desemb.length})</div><div class="card">${desemb.map(linha).join('')}</div>` : ''}
+  ${inativos.length ? `<div class="cap">Fora da turma (${inativos.length})</div><div class="card">${inativos.map(t => `<a class="item" style="text-decoration:none;color:#8A95A3" href="#tripform/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div></div></a>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
-  $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await sb.from('tripulantes').update({ a_bordo: cb.checked }).eq('id', cb.dataset.t); toast(error ? error.message : 'Salvo'); });
+  $app.querySelectorAll('[data-t]').forEach(cb => cb.onchange = async () => { const { error } = await sb.from('tripulantes').update({ a_bordo: cb.checked }).eq('id', cb.dataset.t); toast(error ? error.message : cb.checked ? 'Embarcado' : 'Desembarcado'); telaTripulantes(); });
 }
 async function telaTripForm(id) {
   if (!S.trip.length) await carregarCert();

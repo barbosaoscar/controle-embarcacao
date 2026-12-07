@@ -34,7 +34,7 @@ function sitDia(iso) {
   const hoje = C.R.iso(C.R.hoje());
   let r = null;
   for (const x of V.sits) { if (x.data <= iso) r = x; else break; }
-  if (iso > hoje && !(r && r.data > hoje)) return { tipo: 'indef', local: null };  // futuro só vale se foi definido
+  if (iso > hoje && !(r && r.data === iso)) return { tipo: 'indef', local: null };  // dia futuro: só vale o que foi marcado nele mesmo
   return r ? { tipo: r.tipo, local: r.local } : { tipo: 'fora', local: null };
 }
 function visual(iso) { return !C.aBordo(iso) ? 'folga' : situacao(iso); }
@@ -75,11 +75,11 @@ async function mudarSituacao(nova) {
     local = local.trim() || null;
   }
   const antes = sitDia(R.iso(R.addDias(R.d(dia), -1)));
-  if (antes.tipo === nova && (antes.local || null) === local) await sb.from('situacoes').delete().eq('data', dia);   // igual ao dia anterior: só herda
+  if (dia <= R.iso(R.hoje()) && antes.tipo === nova && (antes.local || null) === local) await sb.from('situacoes').delete().eq('data', dia);   // igual ao dia anterior: só herda
   else { const { error } = await sb.from('situacoes').upsert({ data: dia, tipo: nova, local }); if (error) return C.toast(error.message); }
   await carregarEstadias();
   if (nova === 'fora') await sb.from('servicos').delete().gte('data', R.iso(R.hoje())).gte('data', dia).eq('auto', 'carga').eq('status', 'programado');
-  C.toast(`${SIT[nova]} a partir de ${R.br(R.d(dia), false)}`);
+  C.toast(dia > R.iso(R.hoje()) ? `${SIT[nova]} em ${R.br(R.d(dia), false)}` : `${SIT[nova]} a partir de ${R.br(R.d(dia), false)}`);
   telaServicos();
 }
 async function servicosEntre(de, ate) {
