@@ -218,12 +218,57 @@ async function salvar(x) {
   }
 }
 
-export async function abrirArquivo(caminho) {
-  // iPhone bloqueia janela aberta depois de esperar a internet: abre a aba já no toque e só depois põe o endereço
-  const janela = window.open('', '_blank');
-  const { data, error } = await C.sb.storage.from('certificados').createSignedUrl(caminho, 600);
-  if (error) { if (janela) janela.close(); return C.toast(error.message); }
-  if (janela) janela.location.href = data.signedUrl; else location.href = data.signedUrl;
+export async function abrirArquivo(caminho) { return verArquivo(caminho, caminho.split('/').pop()); }
+
+// Visualizador na própria tela (PDF desenhado página por página, funciona igual no PC e no iPhone) com Baixar e Compartilhar
+export async function verArquivo(caminho, titulo) {
+  const { esc, toast } = C;
+  const e = ext(caminho);
+  const tipo = e === 'pdf' ? 'application/pdf' : e === 'png' ? 'image/png' : 'image/jpeg';
+  const nomeArq = `${String(titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
+  const ov = document.createElement('div');
+  ov.className = 'visor';
+  ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
+    <div class="visor-tit">${esc(titulo || '')}</div>
+    <div style="display:flex;gap:6px"><button class="btn sm" id="vz-baixar" disabled>Baixar</button>${navigator.share ? '<button class="btn sm ghost" id="vz-comp" disabled style="color:#fff;border-color:rgba(255,255,255,.5)">Enviar</button>' : ''}</div></div>
+    <div class="visor-corpo" id="vz-corpo"><div class="visor-msg"><span class="spin"></span> Abrindo…</div></div>`;
+  document.body.appendChild(ov);
+  document.body.style.overflow = 'hidden';
+  const fechar = () => { ov.remove(); document.body.style.overflow = ''; window.removeEventListener('popstate', fechar); };
+  ov.querySelector('#vz-fechar').onclick = () => history.back();
+  history.pushState({ visor: 1 }, '');
+  window.addEventListener('popstate', fechar);
+  const { data, error } = await C.sb.storage.from('certificados').download(caminho);
+  if (error || !data) { ov.querySelector('#vz-corpo').innerHTML = `<div class="visor-msg">Não abriu: ${esc(error?.message || 'arquivo não encontrado')}</div>`; return; }
+  const blob = new Blob([await data.arrayBuffer()], { type: tipo });
+  const url = URL.createObjectURL(blob);
+  const bx = ov.querySelector('#vz-baixar');
+  bx.disabled = false;
+  bx.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = nomeArq; a.click(); };
+  const cp = ov.querySelector('#vz-comp');
+  if (cp) { cp.disabled = false; cp.onclick = async () => { try { await navigator.share({ files: [new File([blob], nomeArq, { type: tipo })], title: titulo }); } catch (er) { if (er.name !== 'AbortError') toast('Não deu para compartilhar'); } }; }
+  const corpo = ov.querySelector('#vz-corpo');
+  if (tipo !== 'application/pdf') { corpo.innerHTML = `<img src="${url}" class="visor-pag" alt="">`; return; }
+  try {
+    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
+    corpo.innerHTML = doc.numPages > 1 ? `<div class="visor-msg" style="padding:6px">${doc.numPages} páginas</div>` : '';
+    const larg = Math.min(corpo.clientWidth - 16, 900);
+    for (let i = 1; i <= Math.min(doc.numPages, 30); i++) {
+      if (!ov.isConnected) return;
+      const pg = await doc.getPage(i);
+      const v1 = pg.getViewport({ scale: 1 });
+      const esc2 = (larg / v1.width) * Math.min(window.devicePixelRatio || 1, 2);
+      const vp = pg.getViewport({ scale: esc2 });
+      const cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height; cv.className = 'visor-pag'; cv.style.width = larg + 'px';
+      corpo.appendChild(cv);
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    }
+  } catch (er) {
+    corpo.innerHTML = `<iframe src="${url}" style="width:100%;height:100%;border:0;background:#fff"></iframe>`;
+  }
 }
 
 export async function versoes(tripId) {
@@ -318,7 +363,7 @@ export async function importarPacotes(arquivos, log) {
     const linhas = [];
     let n = 0;
     for (const it of man.itens) {
-      const dados = await zip.file(it.arquivo).async('blob');
+      const dados = new Blob([await zip.file(it.arquivo).async('arraybuffer')], { type: mime(it.arquivo) });
       const caminho = `${t}/${it.arquivo}`;
       const up = await sb.storage.from('certificados').upload(caminho, dados, { contentType: mime(it.arquivo), upsert: true });
       if (up.error) { log(`  erro em ${it.arquivo}: ${up.error.message}`); continue; }
