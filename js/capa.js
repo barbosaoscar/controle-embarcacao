@@ -10,7 +10,7 @@ function parseValor(v) {
   return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
 }
 function cor(c, col) {
-  if (!c || col.sem_validade || (C.coberto && C.coberto(c))) return '';
+  if (!c || c.ignorar || col.sem_validade || (C.coberto && C.coberto(c))) return '';
   const dt = c.validade ? C.R.d(c.validade) : parseValor(c.valor);
   if (!dt) return '';
   const d = C.R.difDias(C.R.hoje(), dt);

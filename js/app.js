@@ -51,6 +51,7 @@ function situacao(c, col) {
   const v = (c?.valor || '').trim();
   if (!v) return { cls: '', txt: '' };
   if (v === '-') return { cls: '', txt: '–' };
+  if (c.ignorar) return { cls: 'i', txt: 'não acompanha' };   // marcado para não cobrar renovação
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeter.' };
   const dt = c.validade ? R.d(c.validade) : parseValor(v);
   if (!dt) return { cls: substituido(c) ? 'o' : '', txt: v };
@@ -559,7 +560,20 @@ async function telaTripulante(id) {
     <button class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" id="qr">QR da pasta pessoal</button></div></header>
   ${TC.htmlDrop(id)}
   ${(() => {
-    const item = ({ col, c }, pes) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span></div>`; };
+    const adm = S.papel === 'admin';
+    const item = ({ col, c }, pes) => {
+      const s = situacao(c, col), k = esc(col.coluna);
+      const pdf = c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : '';
+      const acoes = adm ? `<div class="acoes" id="ac-${k}" hidden>
+        <button class="btn sm ghost" data-ign="${k}">${c.ignorar ? '🔔 Voltar a acompanhar' : '🔕 Não acompanhar renovação'}</button>
+        <button class="btn sm ghost" data-cor="${k}">✏️ Corrigir validade</button>
+        <button class="btn sm ghost" data-exc="${k}" style="color:var(--red2)">🗑 Excluir</button>
+        <div class="form" id="cf-${k}" hidden style="padding:8px 0 0">
+          <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1"><label>Validade</label><input type="date" id="cv-${k}" value="${c.validade || ''}"></div>
+          <label style="display:flex;gap:6px;align-items:center;font-weight:500;padding-bottom:10px"><input type="checkbox" id="ci-${k}" style="width:auto;height:auto" ${/indeter/i.test(c.valor || '') ? 'checked' : ''}> Indeterminada</label></div>
+          <button class="btn sm" data-cors="${k}">Salvar correção</button></div></div>` : '';
+      return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}${c.arquivo ? '' : ' · <span class="sem-pdf">sem PDF</span>'}</div></div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
+    };
     const prof = linhas.filter(x => !ehPessoal(x.col)), pes = linhas.filter(x => ehPessoal(x.col));
     return `<div class="cap">Certificados profissionais (${prof.length})</div><div class="card" style="margin-top:0">${prof.map(x => item(x, false)).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>`
       + (pes.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}</div>` : '');
@@ -568,6 +582,38 @@ async function telaTripulante(id) {
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.verArquivo(b.dataset.pdf, `${TC.nomeCurto(t)} - ${b.dataset.nome || 'Documento'}`));
+  // ⋯ de cada certificado: não acompanhar, corrigir validade, excluir
+  const certDe = k => S.cert.find(c => c.tripulante_id === id && c.coluna === k);
+  $app.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const el = document.getElementById('ac-' + b.dataset.menu); el.hidden = !el.hidden; });
+  $app.querySelectorAll('[data-ign]').forEach(b => b.onclick = async () => {
+    const c = certDe(b.dataset.ign);
+    const { error } = await sb.from('certificados').update({ ignorar: !c.ignorar }).eq('tripulante_id', id).eq('coluna', c.coluna);
+    if (error) return toast(error.message);
+    toast(c.ignorar ? 'Volta a ser acompanhado' : 'Não vai mais cobrar renovação deste'); await carregarCert(); telaTripulante(id);
+  });
+  $app.querySelectorAll('[data-cor]').forEach(b => b.onclick = () => { const f = document.getElementById('cf-' + b.dataset.cor); f.hidden = !f.hidden; });
+  $app.querySelectorAll('[data-cors]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.cors, c = certDe(k);
+    const indet = document.getElementById('ci-' + k).checked, val = document.getElementById('cv-' + k).value;
+    if (!indet && !val) return toast('Informe a validade ou marque indeterminada');
+    const dados = indet ? { valor: 'Indeterminado', validade: null } : { valor: R.br(R.d(val)), validade: val };
+    const { error } = await sb.from('certificados').update(dados).eq('tripulante_id', id).eq('coluna', k);
+    if (error) return toast(error.message);
+    await sb.from('cert_arquivos').update({ validade: dados.validade }).eq('tripulante_id', id).eq('coluna', k).eq('atual', true);
+    toast('Corrigido'); await carregarCert(); telaTripulante(id);
+  });
+  $app.querySelectorAll('[data-exc]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.exc, c = certDe(k), col = S.cols.find(x => x.coluna === k);
+    if (!confirm(`Excluir "${col?.certificado || k}" de ${t.nome}?\nApaga a data${c.arquivo ? ' e o PDF' : ''}. Não dá para desfazer.`)) return;
+    const atuais = vers.filter(v => v.atual && v.coluna === k);
+    if (atuais.length) {
+      await sb.storage.from('certificados').remove(atuais.map(v => v.caminho));
+      await sb.from('cert_arquivos').delete().in('id', atuais.map(v => v.id));
+    }
+    const { error } = await sb.from('certificados').delete().eq('tripulante_id', id).eq('coluna', k);
+    if (error) return toast(error.message);
+    toast('Excluído'); await carregarCert(); telaTripulante(id);
+  });
   $app.querySelectorAll('[data-apagar]').forEach(b => b.onclick = async () => {
     const v = vers.find(x => String(x.id) === b.dataset.apagar);
     if (!confirm(`Apagar "${v.nome_original || 'documento'}"?`)) return;

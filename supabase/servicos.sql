@@ -261,3 +261,6 @@ begin
 end $$;
 revoke all on function public.pasta_conferir_pin(text, text) from public, anon, authenticated;
 grant execute on function public.pasta_conferir_pin(text, text) to service_role;
+
+-- v1.36: certificado que não precisa mais renovar (continua no banco, só não cobra)
+alter table public.certificados add column if not exists ignorar boolean not null default false;

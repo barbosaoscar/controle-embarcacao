@@ -232,3 +232,10 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 /* documento pessoal vencido: informativo, sem alarme */
 .pill.p{background:#EEF1F6;color:#5B6675}
 .sub-pes{margin:22px 16px 8px;font-size:12px;font-weight:600;color:#8A94A3;letter-spacing:.02em}
+
+.pill.i{background:#F1F3F6;color:#9AA3AF;font-style:italic}
+.sem-pdf{color:#B4BCC7;font-style:italic;white-space:nowrap}
+.mais-ac{font-size:20px;padding:0 4px 0 8px;color:#8A94A3;line-height:1}
+.acoes{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 12px;border-bottom:1px solid #EEF1F5}
+.acoes .form{flex-basis:100%}
+.acoes[hidden],.acoes .form[hidden]{display:none}

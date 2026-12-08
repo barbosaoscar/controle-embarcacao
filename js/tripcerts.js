@@ -366,7 +366,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   ov.className = 'visor';
   ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
     <div class="visor-tit">${esc(titulo || '')}</div>
-    <div style="display:flex;gap:6px"><button class="btn sm" id="vz-baixar" disabled>Baixar</button>${navigator.share ? '<button class="btn sm ghost" id="vz-comp" disabled style="color:#fff;border-color:rgba(255,255,255,.5)">Enviar</button>' : ''}</div></div>
+    <div style="display:flex;gap:6px"><button class="btn sm" id="vz-baixar" disabled>Baixar</button>${navigator.share ? '<button class="btn sm" id="vz-comp" disabled style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6)">Compartilhar</button>' : ''}</div></div>
     <div class="visor-corpo" id="vz-corpo"><div class="visor-msg"><span class="spin"></span> Abrindo…</div></div>`;
   document.body.appendChild(ov);
   document.body.style.overflow = 'hidden';
