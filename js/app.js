@@ -149,6 +149,7 @@ async function rotear() {
     if (rota === 'tripulante') return telaTripulante(arg);
     if (rota === 'planilha') return telaPlanilha();
     if (rota === 'vencendo') return telaVencendo();
+    if (rota === 'faltando') return telaFaltando();
     if (rota === 'capa') return CP.telaCapa(arg);
     if (rota === 'tripulantes') return telaTripulantes();
     if (rota === 'tripform') return telaTripForm(arg);
@@ -157,7 +158,7 @@ async function rotear() {
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
   (telas[r] || telaInicio)();
 }
 window.addEventListener('hashchange', rotear);
@@ -523,7 +524,10 @@ async function telaCertificados() {
       <button class="btn sm" style="flex:1;background:transparent;border:1px solid rgba(255,255,255,.6)" id="pl-geral">Planilha geral (.xlsx)</button>
       <a class="btn sm" style="flex:1;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#capa/todos">Capas das pastas</a>
     </div>
-    <button class="btn sm" style="width:100%;margin-top:8px;background:transparent;border:1px solid rgba(255,255,255,.6)" id="zip-todos">Baixar pastas de todos (.zip organizado)</button>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <a class="btn sm" style="flex:1;background:transparent;border:1px solid rgba(255,255,255,.6)" href="#faltando">PDFs faltando</a>
+      <button class="btn sm" style="flex:1.4;background:transparent;border:1px solid rgba(255,255,255,.6)" id="zip-todos">Baixar pastas de todos (.zip)</button>
+    </div>
     <div id="zip-log" class="t2" style="margin-top:6px"></div>
   </header>
   ${TC.htmlDrop()}
@@ -654,6 +658,29 @@ async function telaVencendo() {
     const txt = [...$app.querySelectorAll('.cap')].map(cap => cap.textContent + '\n' + [...cap.nextElementSibling.querySelectorAll('.item')].map(i => '- ' + i.querySelector('.a').textContent + ': ' + i.querySelector('.pill').textContent).join('\n')).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Lista copiada'));
   };
+}
+
+// Certificados com data na planilha mas sem PDF guardado: lista para cobrar cada tripulante
+const SEM_CURSO = /^n[aã]o\s*tem$/i;
+function faltandoDe(t) {
+  return certsDe(t.id).map(c => ({ c, col: S.cols.find(x => x.coluna === c.coluna) }))
+    .filter(({ c, col }) => col && col.certificado && col.coluna !== 'CT' && !c.arquivo && !c.ignorar && (c.valor || '').trim() && c.valor.trim() !== '-' && !SEM_CURSO.test(c.valor.trim()))
+    .sort((a, b) => (ehPessoal(a.col) - ehPessoal(b.col)) || S.cols.indexOf(a.col) - S.cols.indexOf(b.col));
+}
+function textoCobranca(t, itens) {
+  const nome = (t.nome_curto || t.nome).split(' ')[0];
+  return `Olá, ${nome}! Para completar a sua pasta de certificados, preciso do PDF (ou foto legível) de:\n` + itens.map(({ col }) => `• ${col.certificado}`).join('\n') + `\nPode me mandar por aqui quando puder. Obrigado!`;
+}
+async function telaFaltando() {
+  if (!S.cols.length) await carregarCert();
+  const lista = S.trip.map(t => ({ t, itens: faltandoDe(t) })).filter(x => x.itens.length);
+  const total = lista.reduce((n, x) => n + x.itens.length, 0);
+  $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a><div class="t1" style="margin-top:6px">PDFs faltando</div>
+    <div class="t2">${total} item(ns) de ${lista.length} tripulante(s) com data na planilha mas sem PDF guardado. Não entram os marcados "NÃO TEM" nem os que você deixou de acompanhar.</div></header>
+  ${lista.map(({ t, itens }, i) => `<div class="cap" style="display:flex;align-items:center;justify-content:space-between"><span>${esc(t.cargo)} ${esc(t.nome)} (${itens.length})</span><button class="btn sm" data-cob="${i}" style="text-transform:none;letter-spacing:0">Copiar mensagem</button></div>
+    <div class="card" style="margin-top:0">${itens.map(({ c, col }) => `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div><span class="pill ${ehPessoal(col) ? 'p' : 'n'}">${esc(c.valor)}</span></a>`).join('')}</div>`).join('') || '<div class="vazio">Todos os certificados com data já têm PDF. 🎉</div>'}
+  <div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-cob]').forEach(b => b.onclick = () => { const x = lista[+b.dataset.cob]; navigator.clipboard.writeText(textoCobranca(x.t, x.itens)).then(() => toast('Mensagem copiada. É só colar no WhatsApp.')); });
 }
 
 async function servicosIndicados() {
