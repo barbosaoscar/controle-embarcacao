@@ -20,14 +20,19 @@ def get(tabela, params=''):
 
 
 def post(tabela, dados, prefer='return=representation'):
+    if isinstance(dados, list):   # PostgREST exige as mesmas colunas em todas as linhas
+        chaves = sorted({k for d in dados for k in d})
+        dados = [{k: d.get(k) for k in chaves} for d in dados]
     r = requests.post(f'{URL}/rest/v1/{tabela}', headers={**H, 'Prefer': prefer}, json=dados, timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f'{tabela}: {r.status_code} {r.text[:200]}')
     return r.json() if r.text else None
 
 
 def patch(tabela, filtro, dados):
     r = requests.patch(f'{URL}/rest/v1/{tabela}?{filtro}', headers=H, json=dados, timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f'{tabela}: {r.status_code} {r.text[:200]}')
 
 
 def delete(tabela, filtro):
@@ -46,7 +51,8 @@ def enviar(bucket, caminho, arquivo):
         r = requests.post(f'{URL}/storage/v1/object/{bucket}/{requests.utils.quote(caminho)}',
                           headers={'apikey': KEY, 'Authorization': f'Bearer {KEY}', 'Content-Type': 'application/pdf', 'x-upsert': 'true'},
                           data=f, timeout=120)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f'upload {caminho}: {r.status_code} {r.text[:200]}')
 
 
 # ---------- escala ----------
@@ -112,38 +118,48 @@ def main():
         except Exception as e:
             print('assinatura não baixou', a['caminho'], e)
     for sexta, data_doc, pid, ped in jobs:
-        atual, cfg = embarque_atual(sexta)
-        if not atual:
-            print('sexta fora de embarque', sexta)
+        try:
+            fazer(sexta, data_doc, pid, ped, tripulantes, assinaturas, pasta)
+        except Exception as e:  # um pedido com problema não trava os outros nem fica "Gerando…" para sempre
+            import traceback; traceback.print_exc()
             if pid:
-                patch('formularios', f'id=eq.{pid}', {'status': 'erro', 'erro': 'Data fora de um embarque'})
-            continue
+                patch('formularios', f'id=eq.{pid}', {'status': 'erro', 'erro': f'{type(e).__name__}: {e}'[:500]})
+
+
+def fazer(sexta, data_doc, pid, ped, tripulantes, assinaturas, pasta):
+    from gerar import gerar
+    atual, cfg = embarque_atual(sexta)
+    if not atual:
+        print('sexta fora de embarque', sexta)
         if pid:
-            patch('formularios', f'id=eq.{pid}', {'status': 'gerando'})
-        sx = sextas(*atual)
-        saida = tempfile.mkdtemp()
-        feitos, erros = gerar(sexta, atual[0], sx, tripulantes, assinaturas, pasta, cfg.get('mnc_rotacao', []), saida, data_doc,
-                              codigos=ped.get('codigos') or None, ajustes=ped.get('ajustes') or None,
-                              pragas=cfg.get('pragas_cert'))
-        if feitos:
-            cods = sorted({f[0] for f in feitos})
-            delete('formularios', f"data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null&codigo=in.({','.join(cods)})")
-        todos = sorted({f[0] for f in feitos} | {e[0] for e in erros})
-        if todos:  # erro antigo do mesmo formulário sai da tela
-            delete('formularios', f"data_ref=eq.{sexta.isoformat()}&status=eq.erro&codigo=in.({','.join(todos)})")
-        semana = [s.isoformat() for s in sx].index(sexta.isoformat()) + 1
-        linhas = []
-        for cod, titulo, arq in feitos:
-            caminho = f"{sexta.isoformat()}/{os.path.basename(arq)}"
-            enviar('formularios', caminho, arq)
-            linhas.append({'codigo': cod, 'titulo': titulo, 'data_ref': sexta.isoformat(), 'semana': semana, 'arquivo': caminho, 'status': 'pronto'})
-        for cod, msg in erros:
-            linhas.append({'codigo': cod, 'titulo': cod, 'data_ref': sexta.isoformat(), 'semana': semana, 'status': 'erro', 'erro': msg[:500]})
-        if linhas:
-            post('formularios', linhas, prefer='return=minimal')
-        if pid:
-            delete('formularios', f'id=eq.{pid}')
-        print(sexta, 'gerados:', len(feitos), 'erros:', erros)
+            patch('formularios', f'id=eq.{pid}', {'status': 'erro', 'erro': 'Data fora de um embarque'})
+        return
+    if pid:
+        patch('formularios', f'id=eq.{pid}', {'status': 'gerando'})
+    sx = sextas(*atual)
+    saida = tempfile.mkdtemp()
+    feitos, erros = gerar(sexta, atual[0], sx, tripulantes, assinaturas, pasta, cfg.get('mnc_rotacao', []), saida, data_doc,
+                          codigos=ped.get('codigos') or None, ajustes=ped.get('ajustes') or None,
+                          pragas=cfg.get('pragas_cert'))
+    semana = [s.isoformat() for s in sx].index(sexta.isoformat()) + 1
+    linhas = []
+    for cod, titulo, arq in feitos:   # primeiro sobe os PDFs novos; só depois apaga os antigos
+        caminho = f"{sexta.isoformat()}/{os.path.basename(arq)}"
+        enviar('formularios', caminho, arq)
+        linhas.append({'codigo': cod, 'titulo': titulo, 'data_ref': sexta.isoformat(), 'semana': semana, 'arquivo': caminho, 'status': 'pronto'})
+    if feitos:
+        cods = sorted({f[0] for f in feitos})
+        delete('formularios', f"data_ref=eq.{sexta.isoformat()}&arquivo=not.is.null&codigo=in.({','.join(cods)})")
+    todos = sorted({f[0] for f in feitos} | {e[0] for e in erros})
+    if todos:  # erro antigo do mesmo formulário sai da tela
+        delete('formularios', f"data_ref=eq.{sexta.isoformat()}&status=eq.erro&codigo=in.({','.join(todos)})")
+    for cod, msg in erros:
+        linhas.append({'codigo': cod, 'titulo': cod, 'data_ref': sexta.isoformat(), 'semana': semana, 'status': 'erro', 'erro': msg[:500]})
+    if linhas:
+        post('formularios', linhas, prefer='return=minimal')
+    if pid:
+        delete('formularios', f'id=eq.{pid}')
+    print(sexta, 'gerados:', len(feitos), 'erros:', erros)
 
 
 if __name__ == '__main__':
