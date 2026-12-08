@@ -234,11 +234,37 @@ async function ler(x, preTrip) {
     const naPlanilha = colsValidas().some(c => c.coluna === data.coluna);
     x.f = { trip: trip || preTrip || '', col: naPlanilha ? data.coluna : (data.tipo_no_documento ? 'EXTRA' : ''), titulo: naPlanilha ? '' : String(data.tipo_no_documento || '').replace(/\s+/g, ' ').trim().slice(0, 90), emissao: data.emissao || '', validade: data.validade || '', indet: !!data.indeterminado, numero: data.numero || '' };
     x.conf = data.confianca; x.obs = data.observacao; x.nomeDoc = data.nome_no_documento; x.tipoDoc = data.tipo_no_documento;
-    if (preTrip && trip && trip !== preTrip) x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || '');
+    if (preTrip && trip && trip !== preTrip) { x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || ''); x.duvida = true; }
+    if (data.confianca === 'baixa') x.duvida = true;
   } catch (e) {
     x.erro = 'Leitura automática indisponível (' + (e.message || e) + ').';
   }
-  x.estado = 'pronto'; redesenharFila();
+  x.estado = 'pronto';
+  // salva sozinho quando a IA achou o tripulante e o certificado; sem número fica em branco, sem validade fica indeterminada
+  if (!x.erro && !x.duvida && podeAuto(x.f)) {
+    if (await salvar(x, true)) { AUTO.n++; agendarAviso(); return; }
+  }
+  redesenharFila();
+}
+
+// ---- salvamento automático ----
+const AUTO = { n: 0, t: null };
+function podeAuto(f) {
+  if (!f.trip || !C.S.trip.some(t => t.id === f.trip)) return false;
+  if (f.col === 'EXTRA') return !!(f.titulo || '').trim();
+  const col = C.S.cols.find(c => c.coluna === f.col);
+  if (!col) return false;
+  if (col.sem_validade && !f.emissao && !f.validade) return false;   // precisa de alguma data para a planilha
+  return true;
+}
+function agendarAviso() {
+  clearTimeout(AUTO.t);
+  AUTO.t = setTimeout(async () => {
+    const n = AUTO.n; AUTO.n = 0;
+    const falta = FILA.filter(y => y.estado === 'pronto').length;
+    C.toast(`${n} certificado(s) salvo(s) sozinho(s)${falta ? ` · ${falta} para conferir` : ''}`);
+    await C.carregarCert(); C.redesenhar();
+  }, 1200);
 }
 
 async function salvar(x, lote = false) {
@@ -249,7 +275,7 @@ async function salvar(x, lote = false) {
   const aviso = m => { if (lote) { x.erro = m + '.'; redesenharFila(); } else toast(m); return false; };
   if (!t || !col) return aviso('Escolha o tripulante e o certificado');
   if (extra && !(f.titulo || '').trim()) return aviso('Escreva o nome do documento');
-  if (!extra && !f.indet && !f.validade && !col.sem_validade) return aviso('Informe a validade ou marque indeterminada');
+  if (!extra && !f.indet && !f.validade && !col.sem_validade) f.indet = true;   // sem validade no documento: indeterminada
   if (!extra && col.sem_validade && !f.emissao && !f.validade) return aviso('Informe a data de emissão');
   x.estado = 'salvando'; redesenharFila();
   try {
