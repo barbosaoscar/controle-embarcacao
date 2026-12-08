@@ -89,7 +89,7 @@ export function htmlDrop(preTrip) {
     <div style="font-weight:600">Arraste os certificados aqui</div>
     <div class="muted">ou toque para escolher · PDF, foto ou pacote .zip · vários de uma vez</div>
     <input type="file" id="drop-arq" accept="application/pdf,image/*,.zip" multiple style="display:none"></div>
-  <div id="fila">${htmlFila()}</div>`;
+  <div id="fila"></div>`;
 }
 
 function opcoesTrip(sel) {
@@ -101,10 +101,13 @@ function opcoesCol(sel) {
   return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Fora da planilha"><option value="EXTRA" ${sel === 'EXTRA' ? 'selected' : ''}>Outro documento (vai para “Outros documentos”)</option></optgroup>`;
 }
 
-function htmlFila() {
-  if (!FILA.length) return '';
+function htmlCab() {
   const prontos = FILA.filter(x => x.estado === 'pronto').length;
-  return `<div class="cap" style="display:flex;align-items:center;justify-content:space-between">Para conferir (${FILA.length})${prontos > 1 ? `<button class="btn sm" id="salvar-todos" style="text-transform:none;letter-spacing:0">Salvar todos (${prontos})</button>` : ''}</div>` + FILA.map(x => {
+  const auto = AUTO.lista.length ? `<details class="card auto-ok" style="margin-bottom:8px"><summary>✓ ${AUTO.lista.length} salvo(s) sozinho(s)</summary>${AUTO.lista.map(l => `<div class="muted" style="padding:2px 0">${C.esc(l)}</div>`).join('')}</details>` : '';
+  if (!FILA.length) return auto;
+  return auto + `<div class="cap" style="display:flex;align-items:center;justify-content:space-between">Para conferir (${FILA.length})${prontos > 1 ? `<button class="btn sm" id="salvar-todos" style="text-transform:none;letter-spacing:0">Salvar todos (${prontos})</button>` : ''}</div>`;
+}
+function htmlItem(x) {
     const { esc } = C;
     if (x.estado === 'enviando' || x.estado === 'lendo') return `<div class="card fila"><div class="item"><span class="spin"></span><div class="tx"><div class="a">${esc(x.arquivo.name)}</div><div class="b">${x.estado === 'enviando' ? 'Enviando…' : 'Lendo o certificado…'}</div></div></div></div>`;
     const f = x.f, col = C.S.cols.find(c => c.coluna === f.col);
@@ -122,13 +125,30 @@ function htmlFila() {
       <label>Número</label><input data-k="numero" value="${esc(f.numero || '')}">
       <div style="display:flex;gap:8px"><button class="btn" style="flex:2" data-salvar="${x.id}" ${x.estado === 'salvando' ? 'disabled' : ''}>${x.estado === 'salvando' ? 'Salvando…' : 'Salvar certificado'}</button><button class="btn ghost" style="flex:1" data-desc="${x.id}">Descartar</button></div>
     </div></div>`;
-  }).join('');
-}
+  }
 
+// Redesenha a fila sem mexer nos cartões que não mudaram: quem está conferindo um certificado
+// não perde o que digitou nem o foco quando outro arquivo termina de ser lido.
 function redesenharFila() {
   const el = document.getElementById('fila');
   if (!el) return;
-  el.innerHTML = htmlFila();
+  const velhos = new Map([...el.children].filter(n => n.dataset.it).map(n => [n.dataset.it, n]));
+  const quer = [];
+  const tmp = document.createElement('div');
+  tmp.innerHTML = htmlCab();
+  [...tmp.children].forEach(n => { n.dataset.cab = '1'; quer.push(n); });
+  for (const x of FILA) {
+    const sig = `${x.estado}|${x.v || 0}|${x.erro || ''}`;
+    const v = velhos.get(String(x.id));
+    if (v && v.dataset.sig === sig) { quer.push(v); continue; }
+    tmp.innerHTML = htmlItem(x);
+    const n = tmp.firstElementChild; n.dataset.it = x.id; n.dataset.sig = sig; quer.push(n);
+  }
+  const manter = new Set(quer);
+  [...el.childNodes].forEach(n => { if (!manter.has(n)) n.remove(); });   // tira primeiro o que saiu: assim o cartão aberto não é movido
+  let ref = el.firstChild;
+  for (const n of quer) { if (n === ref) ref = ref.nextSibling; else el.insertBefore(n, ref); }
+  while (ref) { const prox = ref.nextSibling; ref.remove(); ref = prox; }
   ligarFila();
 }
 
@@ -138,7 +158,7 @@ function ligarFila() {
     card.querySelectorAll('[data-k]').forEach(inp => inp.onchange = inp.oninput = () => {
       const k = inp.dataset.k;
       x.f[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
-      if (k === 'indet' || k === 'col') redesenharFila();
+      if (k === 'indet' || k === 'col') { x.v = (x.v || 0) + 1; redesenharFila(); }
     });
   });
   document.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
@@ -171,6 +191,7 @@ export function ligarDrop() {
   d.ondragover = e => { e.preventDefault(); d.classList.add('on'); };
   d.ondragleave = () => d.classList.remove('on');
   d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); receber([...e.dataTransfer.files], d.dataset.pre); };
+  redesenharFila();
   ligarFila();
 }
 
@@ -242,13 +263,14 @@ async function ler(x, preTrip) {
   x.estado = 'pronto';
   // salva sozinho quando a IA achou o tripulante e o certificado; sem número fica em branco, sem validade fica indeterminada
   if (!x.erro && !x.duvida && podeAuto(x.f)) {
-    if (await salvar(x, true)) { AUTO.n++; agendarAviso(); return; }
+    const desc = `${nomeCurto(C.S.trip.find(t => t.id === x.f.trip))} · ${x.f.col === 'EXTRA' ? x.f.titulo + ' (Outros documentos)' : (C.S.cols.find(c => c.coluna === x.f.col)?.certificado || x.f.col)}`;
+    if (await salvar(x, true)) { AUTO.n++; AUTO.lista.push(desc); agendarAviso(); return; }
   }
   redesenharFila();
 }
 
 // ---- salvamento automático ----
-const AUTO = { n: 0, t: null };
+const AUTO = { n: 0, t: null, lista: [] };
 function podeAuto(f) {
   if (!f.trip || !C.S.trip.some(t => t.id === f.trip)) return false;
   if (f.col === 'EXTRA') return !!(f.titulo || '').trim();
@@ -262,8 +284,10 @@ function agendarAviso() {
   AUTO.t = setTimeout(async () => {
     const n = AUTO.n; AUTO.n = 0;
     const falta = FILA.filter(y => y.estado === 'pronto').length;
-    C.toast(`${n} certificado(s) salvo(s) sozinho(s)${falta ? ` · ${falta} para conferir` : ''}`);
-    await C.carregarCert(); C.redesenhar();
+    if (n) C.toast(`${n} certificado(s) salvo(s) sozinho(s)${falta ? ` · ${falta} para conferir` : ''}`);
+    await C.carregarCert();
+    // só redesenha a tela inteira quando ninguém está conferindo nem lendo; senão atualiza só a fila
+    if (FILA.length) redesenharFila(); else { AUTO.lista = []; C.redesenhar(); }
   }, 1200);
 }
 

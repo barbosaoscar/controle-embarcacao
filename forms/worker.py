@@ -101,10 +101,26 @@ def trabalhos(hoje):
     return jobs
 
 
+def limpar_entrada():
+    """Apaga da pasta temporária entrada/ os arquivos com mais de 1 dia (leituras que ninguém salvou nem descartou)."""
+    try:
+        r = requests.post(f'{URL}/storage/v1/object/list/certificados', headers=H,
+                          json={'prefix': 'entrada/', 'limit': 1000}, timeout=30)
+        r.raise_for_status()
+        limite = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat()
+        velhos = [f"entrada/{o['name']}" for o in r.json() if o.get('id') and (o.get('created_at') or '') < limite]
+        if velhos:
+            requests.delete(f'{URL}/storage/v1/object/certificados', headers=H, json={'prefixes': velhos}, timeout=30).raise_for_status()
+        print('entrada/ limpa:', len(velhos))
+    except Exception as e:
+        print('limpeza da entrada falhou:', e)
+
+
 def main():
     hoje = dt.datetime.now(TZ).date()
     jobs = trabalhos(hoje)
     if '--check' in sys.argv:
+        limpar_entrada()
         out = os.environ.get('GITHUB_OUTPUT')
         if out:
             open(out, 'a').write(f"need={'true' if jobs else 'false'}\n")

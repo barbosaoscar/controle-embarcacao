@@ -1,4 +1,4 @@
-// VERSÃO 5 (07/12/2026) — confira esta linha no Supabase depois de colar
+// VERSÃO 6 (08/12/2026) — confira esta linha no Supabase depois de colar
 // Edge Function do Supabase: lê um certificado (PDF ou foto) com o Claude Haiku e devolve tripulante, tipo e datas.
 // A chave fica só no Supabase (Edge Functions → Secrets → ANTHROPIC_API_KEY). Nunca no app nem no GitHub.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -66,7 +66,8 @@ Responda SOMENTE com um JSON, sem texto antes ou depois:
 Regras: datas brasileiras vêm como DD/MM/AAAA. Não invente validade que não está escrita no documento.
 Se o nome não bater com ninguém da lista, tripulante_id = null. Se o certificado não estiver na lista, coluna = null.
 A "confianca" mede só se você acertou o tripulante e o tipo de certificado. Número ou validade ausentes NÃO reduzem a confiança nem precisam de observação (sem número = null; sem validade escrita = validade null).
-Use "observacao" só para algo realmente duvidoso (nome diferente, documento ilegível, dois certificados no mesmo arquivo).`;
+Use "observacao" só para algo realmente duvidoso (nome diferente, documento ilegível, dois certificados no mesmo arquivo).
+Chouest Academy e Bram Academy são a MESMA plataforma de cursos da empresa: trate como iguais e nunca comente diferença entre elas (nem na observação nem na confiança).`;
 
     const corpo = JSON.stringify({
       model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
@@ -92,11 +93,11 @@ Use "observacao" só para algo realmente duvidoso (nome diferente, documento ile
     const ini = resposta.indexOf('{'), fim = resposta.lastIndexOf('}');
     if (ini < 0 || fim <= ini) {
       const tipos = (j.content || []).map((c: any) => c.type).join(',') || 'vazio';
-      return resp({ erro: `[v5] A IA não devolveu JSON (parou por ${j.stop_reason}; blocos: ${tipos}; início: ${resposta.slice(0, 120) || '—'})` }, 502);
+      return resp({ erro: `[v6] A IA não devolveu JSON (parou por ${j.stop_reason}; blocos: ${tipos}; início: ${resposta.slice(0, 120) || '—'})` }, 502);
     }
     let dados: any;
     try { dados = JSON.parse(resposta.slice(ini, fim + 1)); }
-    catch { return resp({ erro: `[v5] JSON inválido da IA: ${resposta.slice(ini, ini + 120)}` }, 502); }
+    catch { return resp({ erro: `[v6] JSON inválido da IA: ${resposta.slice(ini, ini + 120)}` }, 502); }
     return resp({ ...dados, uso: j.usage, modelo: j.model });
   } catch (e) {
     return resp({ erro: String((e as Error)?.message || e) }, 500);

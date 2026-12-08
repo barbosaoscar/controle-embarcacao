@@ -493,10 +493,17 @@ async function telaFormularios() {
 
 // ---------- Certificados ----------
 function certsDe(id) { return S.cert.filter(c => c.tripulante_id === id); }
+// Documentos pessoais (RG, CPF, título, passaporte…): aparecem à parte e sem alarme vermelho
+const PESSOAIS = new Set(['F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'CS']);
+const ehPessoal = col => !!col && PESSOAIS.has(col.coluna);
 function resumo(id) {
-  let v = 0, a = 0;
-  for (const c of certsDe(id)) { const col = S.cols.find(x => x.coluna === c.coluna); const s = situacao(c, col); if (s.cls === 'v') v++; else if (s.cls === 'a') a++; }
-  return { v, a };
+  let v = 0, a = 0, p = 0;
+  for (const c of certsDe(id)) {
+    const col = S.cols.find(x => x.coluna === c.coluna); const s = situacao(c, col);
+    if (s.cls !== 'v' && s.cls !== 'a') continue;
+    if (ehPessoal(col)) p++; else if (s.cls === 'v') v++; else a++;
+  }
+  return { v, a, p };
 }
 async function telaCertificados() {
   await carregarCert();
@@ -520,7 +527,7 @@ async function telaCertificados() {
   </header>
   ${TC.htmlDrop()}
   <div class="cap">Tripulação</div>
-  <div class="card">${S.trip.map(t => { const r = resumo(t.id); return `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">${certsDe(t.id).filter(c => c.valor && c.valor !== '-').length} registros</div></div>${r.v ? `<span class="pill v">${r.v} vencido${r.v > 1 ? 's' : ''}</span>` : ''}${r.a ? `<span class="pill a">${r.a} a vencer</span>` : ''}${!r.v && !r.a ? '<span class="pill o">em dia</span>' : ''}</a>`; }).join('')}</div>
+  <div class="card">${S.trip.map(t => { const r = resumo(t.id); return `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><span class="pill n">${esc(t.cargo)}</span><div class="tx"><div class="a">${esc(t.nome)}</div><div class="b">${certsDe(t.id).filter(c => c.valor && c.valor !== '-').length} registros</div></div>${r.v ? `<span class="pill v">${r.v} vencido${r.v > 1 ? 's' : ''}</span>` : ''}${r.a ? `<span class="pill a">${r.a} a vencer</span>` : ''}${!r.v && !r.a ? '<span class="pill o">em dia</span>' : ''}${r.p ? `<span class="pill p" title="Documento pessoal vencido ou a vencer">🪪 ${r.p}</span>` : ''}</a>`; }).join('')}</div>
   <div style="height:16px"></div></div>`;
   const s = document.getElementById('sair'); if (s) s.onclick = sair;
   TC.ligarDrop();
@@ -551,7 +558,12 @@ async function telaTripulante(id) {
     <a class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" href="#tripform/${encodeURIComponent(t.id)}">Editar dados</a>
     <button class="btn sm" style="background:transparent;border:1px solid rgba(255,255,255,.6)" id="qr">QR da pasta pessoal</button></div></header>
   ${TC.htmlDrop(id)}
-  <div class="card">${linhas.map(({ col, c }) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${s.cls || 'n'}">${esc(s.txt)}</span></div>`; }).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>
+  ${(() => {
+    const item = ({ col, c }, pes) => { const s = situacao(c, col); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div>${c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : ''}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span></div>`; };
+    const prof = linhas.filter(x => !ehPessoal(x.col)), pes = linhas.filter(x => ehPessoal(x.col));
+    return `<div class="cap">Certificados profissionais (${prof.length})</div><div class="card" style="margin-top:0">${prof.map(x => item(x, false)).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>`
+      + (pes.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}</div>` : '');
+  })()}
   ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
@@ -583,12 +595,15 @@ async function telaPlanilha() {
 }
 async function telaVencendo() {
   if (!S.cols.length) await carregarCert();
+  const pend = t => certsDe(t.id).map(c => ({ c, col: S.cols.find(x => x.coluna === c.coluna) })).map(x => ({ ...x, s: situacao(x.c, x.col) })).filter(x => x.s.cls === 'v' || x.s.cls === 'a').sort((a, b) => a.s.dias - b.s.dias);
+  const pessoais = S.trip.map(t => ({ t, itens: pend(t).filter(x => ehPessoal(x.col)) })).filter(x => x.itens.length);
   const blocos = S.trip.map(t => {
-    const itens = certsDe(t.id).map(c => ({ c, col: S.cols.find(x => x.coluna === c.coluna) })).map(x => ({ ...x, s: situacao(x.c, x.col) })).filter(x => x.s.cls === 'v' || x.s.cls === 'a').sort((a, b) => a.s.dias - b.s.dias);
+    const itens = pend(t).filter(x => !ehPessoal(x.col));
     return itens.length ? `<div class="cap">${esc(t.cargo)} ${esc(t.nome.toUpperCase())}</div><div class="card" style="margin-top:0">${itens.map(x => `<div class="item"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(x.col?.certificado || x.c.certificado)}</div></div><span class="pill ${x.s.cls}">${x.s.cls === 'v' ? 'venceu ' : 'vence '}${esc(x.s.txt)}</span></div>`).join('')}</div>` : '';
   }).join('');
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a><div class="t1" style="margin-top:6px">Vencidos e a vencer em 3 meses</div><div class="t2">Gerado em ${R.br(R.hoje())}</div>
-  <div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="copiar">Copiar lista</button></div></header>${blocos || '<div class="vazio">Nenhum certificado vencido ou a vencer. 🎉</div>'}<div style="height:16px"></div></div>`;
+  <div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="copiar">Copiar lista</button></div></header>${blocos || '<div class="vazio">Nenhum certificado vencido ou a vencer. 🎉</div>'}
+  ${pessoais.length ? `<div class="sub-pes">🪪 Documentos pessoais · só para você saber, fora da lista copiada</div><div class="card pes" style="margin-top:0">${pessoais.map(({ t, itens }) => itens.map(x => `<div class="item"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(x.col?.certificado || x.c.certificado)}</div><div class="b">${esc(t.cargo)} ${esc(t.nome)}</div></div><span class="pill p">${x.s.cls === 'v' ? 'venceu ' : 'vence '}${esc(x.s.txt)}</span></div>`).join('')).join('')}</div>` : ''}<div style="height:16px"></div></div>`;
   document.getElementById('copiar').onclick = () => {
     const txt = [...$app.querySelectorAll('.cap')].map(cap => cap.textContent + '\n' + [...cap.nextElementSibling.querySelectorAll('.item')].map(i => '- ' + i.querySelector('.a').textContent + ': ' + i.querySelector('.pill').textContent).join('\n')).join('\n\n');
     navigator.clipboard.writeText(txt).then(() => toast('Lista copiada'));
