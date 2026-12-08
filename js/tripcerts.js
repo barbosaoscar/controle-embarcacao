@@ -496,25 +496,26 @@ export async function importarPacotes(arquivos, log) {
   for (const f of arquivos) {
     const zip = await JSZip.loadAsync(f);
     const man = JSON.parse(await zip.file('manifest.json').async('string'));
-    const t = man.tripulante_id;
+    const t = man.tripulante_id;   // pacote de um tripulante; no modo 'acrescentar' cada item traz o seu
     log(`${f.name}: ${man.itens.length} arquivo(s)…`);
     const linhas = [];
     let n = 0;
     for (const it of man.itens) {
       const dados = new Blob([await zip.file(it.arquivo).async('arraybuffer')], { type: mime(it.arquivo) });
-      const caminho = `${t}/${it.arquivo}`;
+      const tt = it.tripulante_id || t;
+      const caminho = `${tt}/${it.arquivo}`;
       const up = await sb.storage.from('certificados').upload(caminho, dados, { contentType: mime(it.arquivo), upsert: true });
       if (up.error) { log(`  erro em ${it.arquivo}: ${up.error.message}`); continue; }
-      linhas.push({ tripulante_id: t, coluna: it.coluna, caminho, nome_original: it.titulo, validade: it.validade, atual: it.atual, enviado_por: 'importação' });
+      linhas.push({ tripulante_id: tt, coluna: it.coluna, caminho, nome_original: it.titulo, validade: it.validade, atual: it.atual, enviado_por: 'importação' });
       if (++n % 10 === 0) log(`  ${n}/${man.itens.length}`);
     }
-    await sb.from('cert_arquivos').delete().eq('tripulante_id', t).eq('enviado_por', 'importação');
+    if (!man.acrescentar) await sb.from('cert_arquivos').delete().eq('tripulante_id', t).eq('enviado_por', 'importação');   // pacote completo substitui a importação anterior
     for (let i = 0; i < linhas.length; i += 200) { const r = await sb.from('cert_arquivos').insert(linhas.slice(i, i + 200)); if (r.error) log('  ' + r.error.message); }
     // liga o PDF atual a cada linha da planilha (e atualiza a validade se o arquivo for mais novo)
     for (const l of linhas.filter(l => l.atual && l.coluna !== 'EXTRA')) {
       const col = C.S.cols.find(c => c.coluna === l.coluna); if (!col) continue;
-      const atual = C.S.cert.find(c => c.tripulante_id === t && c.coluna === l.coluna);
-      const upd = { tripulante_id: t, coluna: l.coluna, grupo: col.grupo, certificado: col.certificado, arquivo: l.caminho, atualizado_em: new Date().toISOString() };
+      const atual = C.S.cert.find(c => c.tripulante_id === l.tripulante_id && c.coluna === l.coluna);
+      const upd = { tripulante_id: l.tripulante_id, coluna: l.coluna, grupo: col.grupo, certificado: col.certificado, arquivo: l.caminho, atualizado_em: new Date().toISOString() };
       if (l.validade && !col.sem_validade && (!atual?.validade || l.validade > atual.validade)) { upd.validade = l.validade; upd.valor = R.br(R.d(l.validade)); }
       else if (!atual) upd.valor = l.validade ? R.br(R.d(l.validade)) : 'Ok';
       await sb.from('certificados').upsert(upd, { onConflict: 'tripulante_id,coluna' });
