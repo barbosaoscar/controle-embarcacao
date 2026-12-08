@@ -46,6 +46,12 @@ def baixar(bucket, caminho, destino):
     open(destino, 'wb').write(r.content)
 
 
+def nome_seguro(nome):
+    """O Storage do Supabase recusa acentos no caminho (ex.: Aluízio): tira os acentos."""
+    import unicodedata
+    return unicodedata.normalize('NFKD', nome).encode('ascii', 'ignore').decode()
+
+
 def enviar(bucket, caminho, arquivo):
     with open(arquivo, 'rb') as f:
         r = requests.post(f'{URL}/storage/v1/object/{bucket}/{requests.utils.quote(caminho)}',
@@ -144,7 +150,7 @@ def fazer(sexta, data_doc, pid, ped, tripulantes, assinaturas, pasta):
     semana = [s.isoformat() for s in sx].index(sexta.isoformat()) + 1
     linhas = []
     for cod, titulo, arq in feitos:   # primeiro sobe os PDFs novos; só depois apaga os antigos
-        caminho = f"{sexta.isoformat()}/{os.path.basename(arq)}"
+        caminho = f"{sexta.isoformat()}/{nome_seguro(os.path.basename(arq))}"
         enviar('formularios', caminho, arq)
         linhas.append({'codigo': cod, 'titulo': titulo, 'data_ref': sexta.isoformat(), 'semana': semana, 'arquivo': caminho, 'status': 'pronto'})
     if feitos:
