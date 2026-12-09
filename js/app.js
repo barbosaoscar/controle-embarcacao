@@ -321,13 +321,20 @@ const CAT_FEITO = { mensal: { cor: '#7B4FD0', nome: 'Formulário mensal' }, sema
 function catRotina(r) { return r?.tipo === 'mensal_bram' ? 'mensal' : r?.tipo === 'sexta' && (r.form || r.codigo) ? 'semanal' : 'rotina'; }
 async function calendarioSemana(occ) {
   const el = document.getElementById('cal-semana'); if (!el) return;
-  const h = R.hoje();
-  const base = R.addDias(h, -((h.getDay() + 6) % 7) + 7 * (S.calSem || 0));
-  const dias = Array.from({ length: 7 }, (_, i) => R.addDias(base, i)), isos = dias.map(R.iso);
-  const de = isos[0], ate = isos[6];
+  const h = R.hoje(), mes = !!S.calMes;
+  let dias;
+  if (mes) {   // mês inteiro
+    const ref = S.calMesRef || new Date(h.getFullYear(), h.getMonth(), 1);
+    const nd = new Date(ref.getFullYear(), ref.getMonth() + 1, 0).getDate();
+    dias = Array.from({ length: nd }, (_, i) => new Date(ref.getFullYear(), ref.getMonth(), i + 1));
+  } else {
+    const base = R.addDias(h, -((h.getDay() + 6) % 7) + 7 * (S.calSem || 0));
+    dias = Array.from({ length: 7 }, (_, i) => R.addDias(base, i));
+  }
+  const isos = dias.map(R.iso), de = isos[0], ate = isos[isos.length - 1];
   const [sit, rf, sv] = await Promise.all([
     SV.situacoesDias(isos).catch(() => ({})),
-    sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(base, -45))).lte('data_ref', R.iso(R.addDias(base, 45))),
+    sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(dias[0], -45))).lte('data_ref', R.iso(R.addDias(dias[dias.length - 1], 45))),
     sb.from('servicos').select('data,titulo').eq('status', 'concluido').gte('data', de).lte('data', ate),
   ]);
   const feitos = {};   // iso -> [{cat, titulo}]
@@ -337,17 +344,33 @@ async function calendarioSemana(occ) {
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
   const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
-  el.innerHTML = `<div class="calsem-nav"><button class="link" id="cs-ant">‹</button><span>${R.br(dias[0], false)} – ${R.br(dias[6], false)}</span><button class="link" id="cs-prox">›</button></div>
-    <div class="week calsem">${dias.map((dt, i) => { const iso = isos[i], c = sit[iso] || {}, cats = [...new Set((feitos[iso] || []).map(x => x.cat))];
-      return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div>${c.ic || ''}<div class="n">${String(dt.getDate()).padStart(2, '0')}</div>
-        <div class="p">${cats.map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; }).join('')}</div>
+  const botao = (dt, iso) => { const c = sit[iso] || {}, cats = [...new Set((feitos[iso] || []).map(x => x.cat))];
+    return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}">${mes ? '' : `<div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div>`}${c.ic || ''}<div class="n">${mes ? dt.getDate() : String(dt.getDate()).padStart(2, '0')}</div>
+      <div class="p">${cats.map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; };
+  const grade = mes
+    ? `<div class="mesg calmes">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<div class="h">${x}</div>`).join('')}${'<div></div>'.repeat(dias[0].getDay())}${dias.map((dt, i) => botao(dt, isos[i])).join('')}</div>`
+    : `<div class="week calsem">${dias.map((dt, i) => botao(dt, isos[i])).join('')}</div>`;
+  el.innerHTML = `<div class="calsem-nav"><button class="link" id="cs-ant">‹</button><span>${mes ? R.MESES[dias[0].getMonth()] + ' ' + dias[0].getFullYear() : R.br(dias[0], false) + ' – ' + R.br(dias[6], false)}</span><button class="link" id="cs-prox">›</button></div>
+    ${grade}
+    <div style="text-align:right;margin:2px 0 4px"><button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
       ${lista.length ? lista.map(x => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i>${esc(x.titulo)}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
     <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
     <div class="legenda-sit">${SV.legendaSituacoes().map(c => `<span><i style="background:${c.bg}">${c.ic}</i>${c.nome}</span>`).join('')}</div>`;
   el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
-  el.querySelector('#cs-ant').onclick = () => { S.calSem = (S.calSem || 0) - 1; S.calDia = null; calendarioSemana(occ); };
-  el.querySelector('#cs-prox').onclick = () => { S.calSem = (S.calSem || 0) + 1; S.calDia = null; calendarioSemana(occ); };
+  const passo = n => {
+    if (mes) { const r = S.calMesRef || new Date(h.getFullYear(), h.getMonth(), 1); S.calMesRef = new Date(r.getFullYear(), r.getMonth() + n, 1); }
+    else S.calSem = (S.calSem || 0) + n;
+    S.calDia = null; calendarioSemana(occ);
+  };
+  el.querySelector('#cs-ant').onclick = () => passo(-1);
+  el.querySelector('#cs-prox').onclick = () => passo(1);
+  el.querySelector('#cs-modo').onclick = () => {
+    const d = R.d(sel);
+    if (mes) { const seg0 = R.addDias(h, -((h.getDay() + 6) % 7)), segD = R.addDias(d, -((d.getDay() + 6) % 7)); S.calSem = Math.round(R.difDias(seg0, segD) / 7); }
+    else S.calMesRef = new Date(d.getFullYear(), d.getMonth(), 1);
+    S.calMes = !mes; calendarioSemana(occ);
+  };
 }
 // Avisos do início: planilhas da empresa ainda não importadas neste embarque e limpeza dos tanques perto de vencer
 async function avisosInicio(atual) {
@@ -1143,7 +1166,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '70 · 09/12';
+const VERSAO_APP = '71 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

@@ -277,3 +277,9 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .week.calsem .ics{width:16px;height:16px}
 .week.calsem button.hj:not(.sel){outline:2px dashed var(--red2);outline-offset:-2px}
 .week.calsem button.hj .n{text-decoration:none}
+.calmes button{display:flex;flex-direction:column;align-items:center;gap:1px;border:2px solid transparent;border-radius:8px;padding:4px 0;font:inherit;cursor:pointer;min-height:52px}
+.calmes button.sel{border-color:var(--navy)}
+.calmes button.hj:not(.sel){outline:2px dashed var(--red2);outline-offset:-2px}
+.calmes .ics{width:14px;height:14px}.calmes .n{font-size:12px;font-weight:700}
+.calmes .p{display:flex;gap:2px;flex-wrap:wrap;justify-content:center;height:6px}.calmes .p i{width:5px;height:5px;border-radius:50%}
+.calsem-nav span{text-transform:capitalize}
