@@ -1,4 +1,5 @@
 // PDFs dos certificados da tripulação: arrastar/escolher arquivos, leitura por IA (Edge Function), conferência e arquivo.
+import * as SC from './scanner.js';
 let C = null;   // { sb, R, esc, toast, S, carregarCert, redesenhar, email }
 export function initTripCerts(ctx) { C = ctx; }
 
@@ -89,6 +90,7 @@ export function htmlDrop(preTrip) {
     <div style="font-weight:600">Arraste os certificados aqui</div>
     <div class="muted">ou toque para escolher · PDF, foto ou pacote .zip · vários de uma vez</div>
     <input type="file" id="drop-arq" accept="application/pdf,image/*,.zip" multiple style="display:none"></div>
+  <div style="margin:-4px 16px 8px"><button class="btn ghost" id="scan-btn" style="width:100%">📷 Escanear documento com a câmera</button></div>
   <div id="fila"></div>`;
 }
 
@@ -193,6 +195,8 @@ export function ligarDrop() {
   const inp = document.getElementById('drop-arq');
   d.onclick = e => { if (e.target !== inp) inp.click(); };
   inp.onchange = () => { receber([...inp.files], d.dataset.pre); inp.value = ''; };
+  const sc = document.getElementById('scan-btn');
+  if (sc) sc.onclick = () => SC.abrirScanner(arq => receber([arq], d.dataset.pre), { esc: C.esc, toast: C.toast });
   d.ondragover = e => { e.preventDefault(); d.classList.add('on'); };
   d.ondragleave = () => d.classList.remove('on');
   d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); receber([...e.dataTransfer.files], d.dataset.pre); };
@@ -395,17 +399,26 @@ async function salvar(x, lote = false) {
 
 export async function abrirArquivo(caminho) { return verArquivo(caminho, caminho.split('/').pop()); }
 
-// Visualizador na própria tela (PDF desenhado página por página, funciona igual no PC e no iPhone) com Baixar e Compartilhar
+// Visualizador na própria tela (PDF desenhado página por página, funciona igual no PC e no iPhone) com Baixar e Compartilhar.
+// Admin pode girar as páginas e salvar: no PDF só muda a rotação da página (/Rotate), sem perder qualidade.
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
 export async function verArquivo(caminho, titulo, opc = {}) {
   const { esc, toast } = C;
   const e = ext(caminho);
   const tipo = e === 'pdf' ? 'application/pdf' : e === 'png' ? 'image/png' : 'image/jpeg';
   const nomeArq = `${String(opc.nome || titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
+  // fotos dos seus próprios certificados não giram aqui: girar foto recomprime, e os seus originais ficam intactos
+  const podeGirar = !opc.url && C.S.papel === 'admin' && (e === 'pdf' || !caminho.startsWith(OSCAR + '/'));
   const ov = document.createElement('div');
   ov.className = 'visor';
   ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
     <div class="visor-tit">${esc(titulo || '')}</div>
-    <div style="display:flex;gap:6px"><button class="btn sm" id="vz-baixar" disabled>Baixar</button>${navigator.share ? '<button class="btn sm" id="vz-comp" disabled style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6)">Compartilhar</button>' : ''}</div></div>
+    <div style="display:flex;gap:6px">${podeGirar ? '<button class="btn sm vz-ghost" id="vz-girar" disabled title="Girar páginas">⟳ Girar</button>' : ''}<button class="btn sm" id="vz-baixar" disabled>Baixar</button>${navigator.share ? '<button class="btn sm vz-ghost" id="vz-comp" disabled>Compartilhar</button>' : ''}</div></div>
+    <div class="visor-giro" id="vz-giro" hidden>
+      <span>Girar ${'<b id="vz-qual">todas as páginas</b>'}:</span>
+      <button class="btn sm vz-ghost" data-g="-90">↺ 90°</button><button class="btn sm vz-ghost" data-g="90">↻ 90°</button><button class="btn sm vz-ghost" data-g="180">180°</button>
+      <span style="flex:1"></span><button class="btn sm vz-ghost" id="vz-desf">Desfazer</button><button class="btn sm" id="vz-salvar" disabled style="background:#fff;color:var(--navy)">Salvar</button>
+    </div>
     <div class="visor-corpo" id="vz-corpo"><div class="visor-msg"><span class="spin"></span> Abrindo…</div></div>`;
   document.body.appendChild(ov);
   document.body.style.overflow = 'hidden';
@@ -417,35 +430,83 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   if (opc.url) { try { const r = await fetch(opc.url); if (!r.ok) throw new Error('link expirado, atualize a página'); data = await r.blob(); } catch (e) { error = e; } }
   else ({ data, error } = await C.sb.storage.from('certificados').download(caminho));
   if (error || !data) { ov.querySelector('#vz-corpo').innerHTML = `<div class="visor-msg">Não abriu: ${esc(error?.message || 'arquivo não encontrado')}</div>`; return; }
-  const blob = new Blob([await data.arrayBuffer()], { type: tipo });
-  const url = URL.createObjectURL(blob);
+  const original = new Uint8Array(await data.arrayBuffer());
+  let bytes = original, blob, url;
+  const corpo = ov.querySelector('#vz-corpo');
+  const preparar = () => { blob = new Blob([bytes], { type: tipo }); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob); };
+  preparar();
   const bx = ov.querySelector('#vz-baixar');
   bx.disabled = false;
   bx.onclick = () => { const a = document.createElement('a'); a.href = url; a.download = nomeArq; a.click(); };
   const cp = ov.querySelector('#vz-comp');
   if (cp) { cp.disabled = false; cp.onclick = async () => { try { await navigator.share({ files: [new File([blob], nomeArq, { type: tipo })], title: titulo }); } catch (er) { if (er.name !== 'AbortError') toast('Não deu para compartilhar'); } }; }
-  const corpo = ov.querySelector('#vz-corpo');
-  if (tipo !== 'application/pdf') { corpo.innerHTML = `<img src="${url}" class="visor-pag" alt="">`; return; }
-  try {
-    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-    const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
-    corpo.innerHTML = doc.numPages > 1 ? `<div class="visor-msg" style="padding:6px">${doc.numPages} páginas</div>` : '';
-    const larg = Math.min(corpo.clientWidth - 16, 900);
-    for (let i = 1; i <= Math.min(doc.numPages, 30); i++) {
-      if (!ov.isConnected) return;
-      const pg = await doc.getPage(i);
-      const v1 = pg.getViewport({ scale: 1 });
-      const esc2 = (larg / v1.width) * Math.min(window.devicePixelRatio || 1, 2);
-      const vp = pg.getViewport({ scale: esc2 });
-      const cv = document.createElement('canvas');
-      cv.width = vp.width; cv.height = vp.height; cv.className = 'visor-pag'; cv.style.width = larg + 'px';
-      corpo.appendChild(cv);
-      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+
+  let pagSel = null;   // null = todas as páginas
+  async function desenhar() {
+    if (tipo !== 'application/pdf') { corpo.innerHTML = `<img src="${url}" class="visor-pag" alt="">`; return; }
+    try {
+      const pdfjs = await import(PDFJS);
+      pdfjs.GlobalWorkerOptions.workerSrc = PDFJS.replace('pdf.min.mjs', 'pdf.worker.min.mjs');
+      const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+      corpo.innerHTML = doc.numPages > 1 ? `<div class="visor-msg" style="padding:6px">${doc.numPages} páginas${podeGirar ? ' · para girar só uma, toque nela com “Girar” aberto' : ''}</div>` : '';
+      const larg = Math.min(corpo.clientWidth - 16, 900);
+      for (let i = 1; i <= Math.min(doc.numPages, 30); i++) {
+        if (!ov.isConnected) return;
+        const pg = await doc.getPage(i);
+        const v1 = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: (larg / v1.width) * Math.min(window.devicePixelRatio || 1, 2) });
+        const cv = document.createElement('canvas');
+        cv.width = vp.width; cv.height = vp.height; cv.className = 'visor-pag' + (pagSel === i - 1 ? ' sel' : ''); cv.style.width = larg + 'px'; cv.dataset.p = i - 1;
+        corpo.appendChild(cv);
+        await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      }
+    } catch (er) {
+      corpo.innerHTML = `<iframe src="${url}" style="width:100%;height:100%;border:0;background:#fff"></iframe>`;
     }
-  } catch (er) {
-    corpo.innerHTML = `<iframe src="${url}" style="width:100%;height:100%;border:0;background:#fff"></iframe>`;
   }
+  await desenhar();
+  if (!podeGirar) return;
+
+  const barra = ov.querySelector('#vz-giro'), salvar = ov.querySelector('#vz-salvar'), qual = ov.querySelector('#vz-qual');
+  const gir = ov.querySelector('#vz-girar');
+  gir.disabled = false;
+  gir.onclick = () => { barra.hidden = !barra.hidden; };
+  corpo.onclick = ev => {
+    const cv = ev.target.closest('canvas[data-p]');
+    if (!cv || barra.hidden) return;
+    pagSel = pagSel === +cv.dataset.p ? null : +cv.dataset.p;
+    corpo.querySelectorAll('canvas[data-p]').forEach(c => c.classList.toggle('sel', +c.dataset.p === pagSel));
+    qual.textContent = pagSel === null ? 'todas as páginas' : `a página ${pagSel + 1}`;
+  };
+  const mudou = () => { salvar.disabled = bytes === original; };
+  barra.querySelectorAll('[data-g]').forEach(b => b.onclick = async () => {
+    const g = +b.dataset.g;
+    barra.querySelectorAll('button').forEach(x => x.disabled = true);
+    try {
+      if (tipo === 'application/pdf') {
+        const { PDFDocument, degrees } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
+        const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        doc.getPages().forEach((p, i) => { if (pagSel === null || pagSel === i) p.setRotation(degrees(((p.getRotation().angle + g) % 360 + 360) % 360)); });
+        bytes = await doc.save({ useObjectStreams: false });
+      } else {
+        const img = await createImageBitmap(new Blob([bytes], { type: tipo }));
+        const vira = Math.abs(g) === 90, cv = document.createElement('canvas');
+        cv.width = vira ? img.height : img.width; cv.height = vira ? img.width : img.height;
+        const cx = cv.getContext('2d'); cx.translate(cv.width / 2, cv.height / 2); cx.rotate(g * Math.PI / 180); cx.drawImage(img, -img.width / 2, -img.height / 2);
+        bytes = new Uint8Array(await (await new Promise(ok => cv.toBlob(ok, tipo, 0.95))).arrayBuffer());
+      }
+      preparar(); await desenhar();
+    } catch (er) { toast('Não deu para girar: ' + (er.message || er)); }
+    barra.querySelectorAll('button').forEach(x => x.disabled = false); mudou();
+  });
+  ov.querySelector('#vz-desf').onclick = async () => { bytes = original; preparar(); await desenhar(); mudou(); };
+  salvar.onclick = async () => {
+    salvar.disabled = true; salvar.textContent = 'Salvando…';
+    const { error: er } = await C.sb.storage.from('certificados').update(caminho, blob, { contentType: tipo, upsert: true });
+    salvar.textContent = 'Salvar';
+    if (er) { toast('Não salvou: ' + er.message); salvar.disabled = false; return; }
+    toast('Página girada e salva'); barra.hidden = true;
+  };
 }
 
 export async function versoes(tripId) {
