@@ -140,7 +140,7 @@ function desenharNav(rota) {
 async function rotear() {
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
-  if (rota === 'meu') { desenharNav(null); return PZ.telaPasta(arg); }   // pasta pessoal pelo QR: sem login
+  if (rota === 'meu') { desenharNav(null); marcaPasta(arg); return PZ.telaPasta(arg); }   // pasta pessoal pelo QR: sem login
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') {
@@ -164,8 +164,20 @@ async function rotear() {
 window.addEventListener('hashchange', rotear);
 
 // ---------- marca (ícone e nome) ----------
+// Na pasta do tripulante, o atalho na tela inicial tem que abrir a PASTA, não o app do barco:
+// sem manifesto o celular grava o endereço atual (com o código da pasta) como destino do atalho.
+function marcaPasta(token) {
+  document.getElementById('mf')?.remove();
+  let t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if (!t) { t = document.createElement('meta'); t.name = 'apple-mobile-web-app-title'; document.head.appendChild(t); }
+  t.content = 'Minha pasta';
+  document.title = 'Minha pasta de certificados';
+  try { if (token) localStorage.setItem('cmr_pasta', token); } catch { }
+}
 function marca() {
   const adm = S.papel === 'admin';
+  if (!document.getElementById('mf')) { const l = document.createElement('link'); l.rel = 'manifest'; l.id = 'mf'; document.head.appendChild(l); }
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.remove();
   const set = (id, attr, v) => { const el = document.getElementById(id); if (el && el.getAttribute(attr) !== v) el.setAttribute(attr, v); };
   set('mf', 'href', adm ? 'manifest.webmanifest' : 'manifest-bordo.webmanifest');
   set('ati', 'href', adm ? 'icons/icon-180.png' : 'icons/bordo-180.png');
@@ -923,6 +935,10 @@ async function ativarPush() {
 // ---------- início ----------
 async function iniciar() {
   await carregarBase();
+  // atalho antigo da pasta pessoal que abre na raiz: sem login, volta para a pasta guardada neste celular
+  let pasta = null; try { pasta = localStorage.getItem('cmr_pasta'); } catch { }
+  const atalho = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (!S.papel && !location.hash && atalho && pasta) { location.hash = '#meu/' + encodeURIComponent(pasta); return; }
   rotear();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
