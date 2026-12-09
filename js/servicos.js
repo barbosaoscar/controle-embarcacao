@@ -49,21 +49,17 @@ function estadiaDoDia(iso) {
   return a.tipo === 'fora' || a.tipo === 'indef' ? null : { tipo: a.tipo, local: a.local, inicio: inicioRun(iso) };
 }
 function situacao(iso) { return sitDia(iso).tipo; }
-async function garantirAutos(dias) {
-  const { R } = C;
-  const hoje = R.iso(R.hoje());
-  const desde = V.sits[0]?.data && V.sits[0].data < hoje ? V.sits[0].data : hoje;
-  // limpa itens automáticos de dias futuros (o dia só é definido quando chega)
-  await C.sb.from('servicos').delete().gt('data', hoje).not('auto', 'is', null).eq('status', 'programado');
-  const novos = [], tirar = [];
-  for (const iso of dias) {
-    if (iso > hoje || iso < desde || !C.aBordo(iso) || situacao(iso) === 'indef') continue;
-    novos.push({ data: iso, auto: 'limpeza', titulo: 'Limpeza interna', categoria: 'Limpeza interna', executor: 'BRAM', status: 'programado' });
-    if (situacao(iso) === 'Fundeio' || situacao(iso) === 'Porto') novos.push({ data: iso, auto: 'carga', titulo: 'Movimentação de carga', categoria: 'Movimentação de carga', executor: 'BRAM', status: 'programado' });
-    else tirar.push(iso);
-  }
-  if (novos.length) await C.sb.from('servicos').upsert(novos, { onConflict: 'data,auto', ignoreDuplicates: true });
-  for (const iso of tirar) await C.sb.from('servicos').delete().eq('data', iso).eq('auto', 'carga').eq('status', 'programado');
+// Os serviços fixos do dia (limpeza interna; movimentação de carga quando fundeado/atracado) só são criados
+// quando o dia é aberto em "Abrir serviços do dia": assim só cobra o que foi realmente iniciado.
+function fixosDoDia(iso) {
+  const f = [{ data: iso, auto: 'limpeza', titulo: 'Limpeza interna', categoria: 'Limpeza interna', executor: 'BRAM', status: 'programado' }];
+  if (situacao(iso) === 'Fundeio' || situacao(iso) === 'Porto') f.push({ data: iso, auto: 'carga', titulo: 'Movimentação de carga', categoria: 'Movimentação de carga', executor: 'BRAM', status: 'programado' });
+  return f;
+}
+async function abrirDia(iso) {
+  const { error } = await C.sb.from('servicos').upsert(fixosDoDia(iso), { onConflict: 'data,auto', ignoreDuplicates: true });
+  if (error) return C.toast(error.message);
+  C.toast('Serviços do dia abertos'); telaServicos();
 }
 async function mudarSituacao(nova) {
   const { R, sb } = C;
@@ -79,6 +75,10 @@ async function mudarSituacao(nova) {
   else { const { error } = await sb.from('situacoes').upsert({ data: dia, tipo: nova, local }); if (error) return C.toast(error.message); }
   await carregarEstadias();
   if (nova === 'fora') await sb.from('servicos').delete().gte('data', R.iso(R.hoje())).gte('data', dia).eq('auto', 'carga').eq('status', 'programado');
+  else if (nova === 'Fundeio' || nova === 'Porto') {   // dia já aberto: entra a movimentação de carga
+    const { data: aberto } = await sb.from('servicos').select('id').eq('data', dia).eq('auto', 'limpeza').limit(1);
+    if (aberto?.length) await sb.from('servicos').upsert(fixosDoDia(dia), { onConflict: 'data,auto', ignoreDuplicates: true });
+  }
   C.toast(dia > R.iso(R.hoje()) ? `${SIT[nova]} em ${R.br(R.d(dia), false)}` : `${SIT[nova]} a partir de ${R.br(R.d(dia), false)}`);
   telaServicos();
 }
@@ -106,7 +106,6 @@ export async function telaServicos() {
   const sel = R.d(V.dia);
   const ini = R.addDias(sel, -3), fim = R.addDias(sel, 3);
   await carregarEstadias();
-  await garantirAutos(Array.from({ length: 7 }, (_, i) => R.iso(R.addDias(ini, i))));
   const todos = await servicosEntre(R.iso(R.addDias(sel, -1)), R.iso(fim));
   let doMes = [];
   if (V.mesAberto) { const m0 = new Date(sel.getFullYear(), sel.getMonth(), 1), m1 = new Date(sel.getFullYear(), sel.getMonth() + 1, 0); doMes = await servicosEntre(R.iso(m0), R.iso(m1)); }
@@ -123,6 +122,7 @@ export async function telaServicos() {
   const est = estadiaDoDia(V.dia);
   const sitSel = situacao(V.dia);
   const dias = Array.from({ length: 7 }, (_, i) => R.addDias(ini, i));
+  const podeAbrir = C.aBordo(V.dia) && V.dia <= hojeIso && sitSel !== 'indef' && !V.servicos.some(s => s.auto === 'limpeza');
 
   C.app.innerHTML = `<div class="wrap">
   <header class="hdr"><div class="row"><div style="flex:1"><div class="t1">Serviços de bordo</div><div class="t2">Programação diária · BRAM e terceirizadas</div></div>
@@ -130,7 +130,7 @@ export async function telaServicos() {
     <div class="t2" style="margin-top:10px">Situação em ${V.dia === hojeIso ? 'hoje' : R.SEMANA[sel.getDay()] + ' ' + R.br(sel, false)} · vale até a próxima mudança</div>
     ${!C.aBordo(V.dia) ? '<div class="t2" style="margin-top:8px;color:#FFC93C">Dia de folga: sem status nem programação obrigatória.</div>' : ''}
     <div class="sit ${!C.aBordo(V.dia) ? 'hidden' : ''}">${Object.entries(SIT).map(([k, v]) => `<button data-sit="${k}" class="${sitSel === k ? 'on' : ''}" style="${sitSel === k ? `background:${COR_SIT[k].bg};color:${COR_SIT[k].fg}` : ''}">${ICS[k](sitSel === k ? COR_SIT[k].fg : '#B9C6D6')} ${v}</button>`).join('')}</div>
-    <div class="t2 ${!C.aBordo(V.dia) ? 'hidden' : ''}" style="margin-top:6px">${sitSel === 'indef' ? 'Dia futuro: a situação é definida quando o dia chegar (ou marque agora, se já souber).' : est ? `${SIT[est.tipo]}${est.local ? ' · ' + esc(est.local) : ''} desde ${R.br(R.d(est.inicio), false)} (dia ${R.difDias(R.d(est.inicio), sel) + 1})${est.tipo === 'Docagem' ? ' · todo dia: limpeza interna' : ' · todo dia: limpeza interna e movimentação de carga'}` : 'Fora de barra · todo dia: limpeza interna'}</div>
+    <div class="t2 ${!C.aBordo(V.dia) ? 'hidden' : ''}" style="margin-top:6px">${sitSel === 'indef' ? 'Dia futuro: a situação é definida quando o dia chegar (ou marque agora, se já souber).' : est ? `${SIT[est.tipo]}${est.local ? ' · ' + esc(est.local) : ''} desde ${R.br(R.d(est.inicio), false)} (dia ${R.difDias(R.d(est.inicio), sel) + 1})${est.tipo === 'Docagem' ? ' · ao abrir o dia: limpeza interna' : ' · ao abrir o dia: limpeza interna e movimentação de carga'}` : 'Fora de barra · ao abrir o dia: limpeza interna'}</div>
   </header>
   <div class="card" style="padding:10px 6px">
     <div style="display:flex;align-items:center;justify-content:space-between;padding:0 6px 6px"><button class="link" id="sem-ant">‹ semana</button>
@@ -147,11 +147,11 @@ export async function telaServicos() {
   </div>
   <div class="sec"><h2>${V.dia === hojeIso ? 'Hoje' : R.SEMANA[sel.getDay()] + ' ' + R.br(sel, false)}</h2><span>${V.servicos.length} serviço(s)</span></div>
   <div class="card">
-    ${V.servicos.map(s => `<a class="item" style="text-decoration:none;color:inherit" href="#servico/${s.id}">
+    ${V.servicos.length ? '' : `<div class="vazio">${podeAbrir ? 'Dia ainda não aberto. Toque em “Abrir serviços do dia” para criar a limpeza interna' + (sitSel === 'Fundeio' || sitSel === 'Porto' ? ' e a movimentação de carga' : '') + '.' : 'Nenhum serviço neste dia.'}</div>`}${V.servicos.map(s => `<a class="item" style="text-decoration:none;color:inherit" href="#servico/${s.id}">
       <span class="dot" style="background:${ST[s.status].cor}"></span>
       <div class="tx"><div class="a" style="${s.status === 'cancelado' ? 'text-decoration:line-through;color:#8A95A3' : ''}">${esc(s.titulo)}</div>
-      <div class="b">${esc(s.categoria || '')}${s.categoria ? ' · ' : ''}${esc(quem(s))}${s.servico_fotos?.length ? ' · 📷 ' + s.servico_fotos.length : ''}</div></div>${pill(s.status)}${s.status !== 'cancelado' ? `<button class="ok-btn ${s.status === 'concluido' ? 'on' : ''}" data-ok="${s.id}" title="${s.status === 'concluido' ? 'Desfazer conclusão' : 'Marcar como concluído'}" aria-label="Concluir">✓</button>` : ''}</a>`).join('') || '<div class="vazio">Nenhum serviço neste dia.</div>'}
-    <div class="item" style="gap:8px;flex-wrap:wrap"><a class="btn red sm" href="#servico/novo">+ Serviço</a>
+      <div class="b">${esc(s.categoria || '')}${s.categoria ? ' · ' : ''}${esc(quem(s))}${s.servico_fotos?.length ? ' · 📷 ' + s.servico_fotos.length : ''}</div></div>${pill(s.status)}${s.status !== 'cancelado' ? `<button class="ok-btn ${s.status === 'concluido' ? 'on' : ''}" data-ok="${s.id}" title="${s.status === 'concluido' ? 'Desfazer conclusão' : 'Marcar como concluído'}" aria-label="Concluir">✓</button>` : ''}</a>`).join('')}
+    <div class="item" style="gap:8px;flex-wrap:wrap">${podeAbrir ? `<button class="btn sm" id="abrir-dia">Abrir serviços do dia</button>` : ''}<a class="btn red sm" href="#servico/novo">+ Serviço</a>
       ${pendOntem.length ? `<button class="btn ghost sm" id="trazer">Trazer ${pendOntem.length} pendente(s) do dia anterior</button>` : ''}
       <a class="btn ghost sm" href="#ata">Ata do dia</a></div>
   </div>
@@ -169,6 +169,7 @@ export async function telaServicos() {
   document.getElementById('ir-dia').onchange = e => e.target.value && ir(e.target.value);
   document.getElementById('sem-ant').onclick = () => ir(R.iso(R.addDias(sel, -7)));
   document.getElementById('sem-prox').onclick = () => ir(R.iso(R.addDias(sel, 7)));
+  const ab = document.getElementById('abrir-dia'); if (ab) ab.onclick = () => { ab.disabled = true; abrirDia(V.dia); };
   const t = document.getElementById('trazer');
   if (t) t.onclick = async () => {
     const novos = pendOntem.map(s => ({ data: V.dia, titulo: s.titulo, categoria: s.categoria, executor: s.executor, empresa: s.empresa, status: s.status, obs: s.obs, grupo: s.grupo }));
