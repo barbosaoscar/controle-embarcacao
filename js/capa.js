@@ -2,8 +2,8 @@
 let C = null;   // { R, esc, S, carregarCert, app, toast }
 export function initCapa(ctx) { C = ctx; }
 
-const ORDEM_GRUPOS = ['Certificados (1031 e 1034)', 'Certificados de DP/ BTC', 'Bram Academy / NRs', 'Contratual', 'Vacinas/ASO', 'SISPAT/ PB', 'Outros:'];
-const TITULO = { 'Certificados de DP/ BTC': 'Certificados de DP / BTC', 'SISPAT/ PB': 'SISPAT / Petrobras', 'Outros:': 'Outros' };
+const ORDEM_GRUPOS = ['Vacinas/ASO', 'Certificados (1031 e 1034)', 'Certificados de DP/ BTC', 'Bram Academy / NRs', 'Contratual', 'SISPAT/ PB', 'Outros:'];   // mesma ordem da pasta no app
+const TITULO = { 'Certificados (1031 e 1034)': 'Documentos Marinha', 'Vacinas/ASO': 'ASO e Vacinas', 'Certificados de DP/ BTC': 'Certificados de DP / BTC', 'SISPAT/ PB': 'SISPAT / Petrobras', 'Outros:': 'Outros' };
 
 function parseValor(v) {
   const m = String(v || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);

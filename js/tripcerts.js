@@ -98,7 +98,7 @@ function opcoesTrip(sel) {
 function opcoesCol(sel) {
   const grupos = {};
   colsValidas().forEach(c => (grupos[c.grupo || 'Outros'] ||= []).push(c));
-  return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Fora da planilha"><option value="EXTRA" ${sel === 'EXTRA' ? 'selected' : ''}>Outro documento (vai para “Outros documentos”)</option></optgroup>`;
+  return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(/1031/.test(g) ? 'Documentos Marinha' : g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Fora da planilha"><option value="EXTRA" ${sel === 'EXTRA' ? 'selected' : ''}>Outro documento (vai para “Outros documentos”)</option></optgroup>`;
 }
 
 function htmlCab() {

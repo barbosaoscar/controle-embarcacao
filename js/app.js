@@ -50,7 +50,7 @@ function substituido(c) { return !!c && coberto_pela_reciclagem(c) && temRecicla
 function situacao(c, col) {
   const v = (c?.valor || '').trim();
   if (!v) return { cls: '', txt: '' };
-  if (v === '-') return { cls: '', txt: '–' };
+  if (v === '-') return c.arquivo ? { cls: 'o', txt: 'Ok' } : { cls: '', txt: '–' };   // tem PDF mas a planilha não tem data
   if (c.ignorar) return { cls: 'i', txt: 'não acompanha' };   // marcado para não cobrar renovação
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeter.' };
   const dt = c.validade ? R.d(c.validade) : parseValor(v);
@@ -495,6 +495,30 @@ async function telaFormularios() {
 
 // ---------- Certificados ----------
 function certsDe(id) { return S.cert.filter(c => c.tripulante_id === id); }
+// Ordem da pasta de cada tripulante: CIR e ASO, vacinas, Marinha, DP, NRs, contratual, demais; pessoais e avulsos no fim
+const SECOES = [
+  { id: 'topo', titulo: 'CIR e ASO' }, { id: 'vac', titulo: 'Vacinas' }, { id: 'mar', titulo: 'Documentos Marinha' },
+  { id: 'dp', titulo: 'Certificados de DP' }, { id: 'nr', titulo: 'Bram Academy / NRs' }, { id: 'con', titulo: 'Contratual' }, { id: 'out', titulo: 'Demais certificados' },
+];
+const nomeGrupo = g => /1031/.test(g || '') ? 'Documentos Marinha' : (g || '');
+function secaoDe(col) {
+  if (col.coluna === 'V' || col.coluna === 'O') return 'topo';
+  const g = col.grupo || '';
+  if (/vacina/i.test(g)) return 'vac';
+  if (/1031/.test(g)) return 'mar';
+  if (/\bDP\b/.test(g)) return 'dp';
+  if (/academy|NR/i.test(g)) return 'nr';
+  if (/contratual/i.test(g)) return 'con';
+  return 'out';
+}
+// documento avulso ("Outros") que pelo nome é vacina ou da Marinha vai para a seção certa
+const semAcento = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function secaoAvulso(v) {
+  const n = semAcento(v.nome_original || v.caminho);
+  if (/vacina|antitetan|febre amarela|covid/.test(n)) return 'vac';
+  if (/aquaviari|cfaq|apm[aq]?\b|caderneta de marit|graca aranha|bras de aguiar|marinha|capitania|\bdpc\b|stcw|\bcir\b/.test(n)) return 'mar';
+  return '';
+}
 // Documentos pessoais (RG, CPF, título, passaporte…): aparecem à parte e sem alarme vermelho
 const PESSOAIS = new Set(['F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'CS']);
 const ehPessoal = col => !!col && PESSOAIS.has(col.coluna);
@@ -548,9 +572,7 @@ async function telaTripulante(id) {
   const t = S.trip.find(x => x.id === id);
   if (!t) { location.hash = 'certificados'; return; }
   const vers = await TC.versoes(id);
-  const linhas = S.cols.map(col => ({ col, c: S.cert.find(c => c.tripulante_id === id && c.coluna === col.coluna) })).filter(x => x.c && x.c.valor && x.c.valor !== '-');
-  const ordem = { v: 0, a: 1, o: 2, '': 3 };
-  linhas.sort((a, b) => ordem[situacao(a.c, a.col).cls] - ordem[situacao(b.c, b.col).cls]);
+  const linhas = S.cols.map(col => ({ col, c: S.cert.find(c => c.tripulante_id === id && c.coluna === col.coluna) })).filter(x => x.c && ((x.c.valor && x.c.valor !== '-') || x.c.arquivo));   // mostra também o que tem PDF sem data na planilha
   const antigas = vers.filter(v => !v.atual);
   const vistos = new Set();
   const outros = vers.filter(v => v.atual && v.coluna === 'EXTRA').filter(v => { const k = (v.nome_original || '').toLowerCase().replace(/\s*\(\d+\)\s*$/, ''); if (vistos.has(k)) return false; vistos.add(k); return true; });
@@ -576,13 +598,17 @@ async function telaTripulante(id) {
           <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1"><label>Validade</label><input type="date" id="cv-${k}" value="${c.validade || ''}"></div>
           <label style="display:flex;gap:6px;align-items:center;font-weight:500;padding-bottom:10px"><input type="checkbox" id="ci-${k}" style="width:auto;height:auto" ${/indeter/i.test(c.valor || '') ? 'checked' : ''}> Indeterminada</label></div>
           <button class="btn sm" data-cors="${k}">Salvar correção</button></div></div>` : '';
-      return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}${c.arquivo ? '' : ' · <span class="sem-pdf">sem PDF</span>'}</div></div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
+      return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div><div class="b">${esc(nomeGrupo(col.grupo))}${c.arquivo ? '' : ' · <span class="sem-pdf">sem PDF</span>'}</div></div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
     };
-    const prof = linhas.filter(x => !ehPessoal(x.col)), pes = linhas.filter(x => ehPessoal(x.col));
-    return `<div class="cap">Certificados profissionais (${prof.length})</div><div class="card" style="margin-top:0">${prof.map(x => item(x, false)).join('') || '<div class="vazio">Sem certificados registrados.</div>'}</div>`
-      + (pes.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}</div>` : '');
+    const pes = linhas.filter(x => ehPessoal(x.col));
+    const linhaOutro = v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : 'documento avulso'}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`;
+    const secoes = SECOES.map(sec => ({ ...sec, itens: linhas.filter(x => !ehPessoal(x.col) && secaoDe(x.col) === sec.id), avulsos: outros.filter(v => secaoAvulso(v) === sec.id) }))
+      .filter(s => s.itens.length || s.avulsos.length);
+    return secoes.map(s => `<div class="cap">${s.titulo} (${s.itens.length + s.avulsos.length})</div><div class="card" style="margin-top:0">${s.itens.map(x => item(x, false)).join('')}${s.avulsos.map(linhaOutro).join('')}</div>`).join('')
+      + (!secoes.length ? '<div class="vazio">Sem certificados registrados.</div>' : '')
+      + (pes.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}</div>` : '')
+      + (() => { const resto = outros.filter(v => !secaoAvulso(v)); return resto.length ? `<div class="cap">Outros documentos (${resto.length})</div><div class="card" style="margin-top:0">${resto.map(linhaOutro).join('')}</div>` : ''; })();
   })()}
-  ${outros.length ? `<div class="cap">Outros documentos (${outros.length})</div><div class="card">${outros.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`).join('')}</div>` : ''}
   ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.verArquivo(b.dataset.pdf, `${TC.nomeCurto(t)} - ${b.dataset.nome || 'Documento'}`));
