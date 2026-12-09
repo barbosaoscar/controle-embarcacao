@@ -262,6 +262,11 @@ async function ler(x, preTrip) {
     x.conf = data.confianca; x.obs = data.observacao; x.nomeDoc = data.nome_no_documento; x.tipoDoc = data.tipo_no_documento;
     if (preTrip && trip && trip !== preTrip) { x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || ''); x.duvida = true; }
     if (data.confianca === 'baixa') x.duvida = true;
+    // certificado sem assinatura: avisa e só salva quando você clicar
+    if (data.sem_assinatura === true || /assinatura|assinad/i.test(data.observacao || '')) {
+      x.duvida = true;
+      if (!/assinatura/i.test(x.obs || '')) x.obs = 'Parece estar sem assinatura. Confira antes de salvar. ' + (x.obs || '');
+    }
   } catch (e) {
     x.erro = 'Leitura automática indisponível (' + (e.message || e) + ').';
   }
