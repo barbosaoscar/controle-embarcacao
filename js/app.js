@@ -710,15 +710,38 @@ function textoCobranca(t, itens) {
   const nome = (t.nome_curto || t.nome).split(' ')[0];
   return `Olá, ${nome}! Para completar a sua pasta de certificados, preciso do PDF (ou foto legível) de:\n` + itens.map(({ col }) => `• ${col.certificado}`).join('\n') + `\nPode me mandar por aqui quando puder. Obrigado!`;
 }
+// Treinamento prático feito a bordo: falta a parte online até chegar o certificado renovado
+const PERIODO_ANOS = { BN: 1, BO: 1 };   // reciclagem anual; os demais, 2 anos
+function onlinePendente(trein) {
+  const por = {};
+  for (const p of trein) {
+    const t = S.trip.find(x => x.id === p.tripulante_id); if (!t) continue;
+    const c = S.cert.find(x => x.tripulante_id === p.tripulante_id && x.coluna === p.coluna);
+    if (c?.ignorar) continue;
+    const limite = R.addDias(R.d(p.data), (PERIODO_ANOS[p.coluna] || 2) * 365 - 75);
+    if (c?.validade && R.d(c.validade) >= limite) continue;   // já chegou o certificado novo
+    (por[t.id] ||= { t, itens: [] }).itens.push({ p, c, col: S.cols.find(x => x.coluna === p.coluna) });
+  }
+  return S.trip.map(t => por[t.id]).filter(Boolean);
+}
+function textoOnline(t, itens) {
+  const nome = (t.nome_curto || t.nome).split(' ')[0];
+  return `Olá, ${nome}! Você já fez a parte prática a bordo destes cursos:\n` + itens.map(({ col, p }) => `• ${col?.certificado || p.coluna} (prática em ${R.br(R.d(p.data))})`).join('\n') + `\nFalta concluir a parte online na Bram Academy. Assim que sair o certificado, me manda o PDF por aqui. Obrigado!`;
+}
 async function telaFaltando() {
   if (!S.cols.length) await carregarCert();
+  const { data: trein } = await sb.from('treinamentos_praticos').select('*');
+  const online = onlinePendente(trein || []);
   const lista = S.trip.map(t => ({ t, itens: faltandoDe(t) })).filter(x => x.itens.length);
   const total = lista.reduce((n, x) => n + x.itens.length, 0);
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a><div class="t1" style="margin-top:6px">PDFs faltando</div>
     <div class="t2">${total} item(ns) de ${lista.length} tripulante(s) com data na planilha mas sem PDF guardado. Não entram os marcados "NÃO TEM" nem os que você deixou de acompanhar.</div></header>
+  ${online.length ? `<div class="sub-online">📚 Parte online pendente · prática feita a bordo, falta o certificado da Bram Academy (${online.reduce((n, x) => n + x.itens.length, 0)})</div>` + online.map(({ t, itens }, i) => `<div class="cap" style="display:flex;align-items:center;justify-content:space-between"><span>${esc(t.cargo)} ${esc(t.nome)} (${itens.length})</span><button class="btn sm" data-onl="${i}" style="text-transform:none;letter-spacing:0">Copiar mensagem</button></div>
+    <div class="card" style="margin-top:0">${itens.map(({ c, col, p }) => `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(col?.certificado || p.coluna)}</div><div class="b">prática em ${R.br(R.d(p.data))}</div></div><span class="pill ${c?.validade && R.d(c.validade) < R.hoje() ? 'v' : 'a'}">${esc(c?.valor && c.valor !== '-' ? c.valor : 'sem certificado')}</span></a>`).join('')}</div>`).join('') + '<div class="sub-online">📄 PDFs faltando · data na planilha sem o arquivo guardado</div>' : ''}
   ${lista.map(({ t, itens }, i) => `<div class="cap" style="display:flex;align-items:center;justify-content:space-between"><span>${esc(t.cargo)} ${esc(t.nome)} (${itens.length})</span><button class="btn sm" data-cob="${i}" style="text-transform:none;letter-spacing:0">Copiar mensagem</button></div>
     <div class="card" style="margin-top:0">${itens.map(({ c, col }) => `<a class="item" style="text-decoration:none;color:inherit" href="#tripulante/${encodeURIComponent(t.id)}"><div class="tx"><div class="a" style="font-size:13px;font-weight:500">${esc(col.certificado)}</div><div class="b">${esc(col.grupo || '')}</div></div><span class="pill ${ehPessoal(col) ? 'p' : 'n'}">${esc(c.valor)}</span></a>`).join('')}</div>`).join('') || '<div class="vazio">Todos os certificados com data já têm PDF. 🎉</div>'}
   <div style="height:16px"></div></div>`;
+  $app.querySelectorAll('[data-onl]').forEach(b => b.onclick = () => { const x = online[+b.dataset.onl]; navigator.clipboard.writeText(textoOnline(x.t, x.itens)).then(() => toast('Mensagem copiada. É só colar no WhatsApp.')); });
   $app.querySelectorAll('[data-cob]').forEach(b => b.onclick = () => { const x = lista[+b.dataset.cob]; navigator.clipboard.writeText(textoCobranca(x.t, x.itens)).then(() => toast('Mensagem copiada. É só colar no WhatsApp.')); });
 }
 

@@ -268,3 +268,11 @@ alter table public.certificados add column if not exists ignorar boolean not nul
 -- v1.38: verificação automática dos PDFs (endireitar e marcar avulsos da Marinha/vacina)
 alter table public.cert_arquivos add column if not exists secao text;
 alter table public.cert_arquivos add column if not exists verificado boolean not null default false;
+
+-- v1.39: treinamentos práticos feitos a bordo (parte online pendente)
+create table if not exists public.treinamentos_praticos (
+  id bigserial primary key,
+  tripulante_id text not null references public.tripulantes(id) on delete cascade,
+  coluna text not null, data date not null, criado_em timestamptz not null default now(),
+  unique (tripulante_id, coluna, data));
+alter table public.treinamentos_praticos enable row level security;
