@@ -268,7 +268,8 @@ async function ler(x, preTrip) {
     if (preTrip && trip && trip !== preTrip) { x.obs = `A IA achou outro tripulante (${data.nome_no_documento}). Confira. ` + (x.obs || ''); x.duvida = true; }
     if (data.confianca === 'baixa') x.duvida = true;
     // certificado sem assinatura: avisa e só salva quando você clicar
-    if (data.sem_assinatura === true || /assinatura|assinad/i.test(data.observacao || '')) {
+    const obsAss = /assinatura|assinad/i.test(data.observacao || '') && !/qr|digital|eletr[oô]nic|autenticidade/i.test(data.observacao || '');   // QR de autenticidade dispensa assinatura
+    if (data.sem_assinatura === true || obsAss) {
       x.duvida = true; x.f.semass = true;
       if (!/assinatura/i.test(x.obs || '')) x.obs = 'Parece estar sem assinatura. Confira antes de salvar. ' + (x.obs || '');
     }
@@ -409,7 +410,8 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   const tipo = e === 'pdf' ? 'application/pdf' : e === 'png' ? 'image/png' : 'image/jpeg';
   const nomeArq = `${String(opc.nome || titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
   // fotos dos seus próprios certificados não giram aqui: girar foto recomprime, e os seus originais ficam intactos
-  const podeGirar = !opc.url && C.S.papel === 'admin' && (e === 'pdf' || !caminho.startsWith(OSCAR + '/'));
+  // opc.salvarGiro: tripulante na própria pasta (com PIN) — quem salva é o servidor, só em PDF
+  const podeGirar = opc.salvarGiro ? e === 'pdf' : (!opc.url && C.S.papel === 'admin' && (e === 'pdf' || !caminho.startsWith(OSCAR + '/')));
   const ov = document.createElement('div');
   ov.className = 'visor';
   ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
@@ -443,6 +445,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   if (cp) { cp.disabled = false; cp.onclick = async () => { try { await navigator.share({ files: [new File([blob], nomeArq, { type: tipo })], title: titulo }); } catch (er) { if (er.name !== 'AbortError') toast('Não deu para compartilhar'); } }; }
 
   let pagSel = null;   // null = todas as páginas
+  let giros = [];      // quanto cada página girou (para o servidor repetir o mesmo giro)
   async function desenhar() {
     if (tipo !== 'application/pdf') { corpo.innerHTML = `<img src="${url}" class="visor-pag" alt="">`; return; }
     try {
@@ -487,7 +490,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
       if (tipo === 'application/pdf') {
         const { PDFDocument, degrees } = await import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm');
         const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-        doc.getPages().forEach((p, i) => { if (pagSel === null || pagSel === i) p.setRotation(degrees(((p.getRotation().angle + g) % 360 + 360) % 360)); });
+        doc.getPages().forEach((p, i) => { if (pagSel === null || pagSel === i) { p.setRotation(degrees(((p.getRotation().angle + g) % 360 + 360) % 360)); giros[i] = (giros[i] || 0) + g; } else giros[i] = giros[i] || 0; });
         bytes = await doc.save({ useObjectStreams: false });
       } else {
         const img = await createImageBitmap(new Blob([bytes], { type: tipo }));
@@ -500,10 +503,10 @@ export async function verArquivo(caminho, titulo, opc = {}) {
     } catch (er) { toast('Não deu para girar: ' + (er.message || er)); }
     barra.querySelectorAll('button').forEach(x => x.disabled = false); mudou();
   });
-  ov.querySelector('#vz-desf').onclick = async () => { bytes = original; preparar(); await desenhar(); mudou(); };
+  ov.querySelector('#vz-desf').onclick = async () => { bytes = original; giros = []; preparar(); await desenhar(); mudou(); };
   salvar.onclick = async () => {
     salvar.disabled = true; salvar.textContent = 'Salvando…';
-    const { error: er } = await C.sb.storage.from('certificados').update(caminho, blob, { contentType: tipo, upsert: true });
+    const { error: er } = opc.salvarGiro ? await opc.salvarGiro(giros.map(g => ((g % 360) + 360) % 360)) : await C.sb.storage.from('certificados').update(caminho, blob, { contentType: tipo, upsert: true });
     salvar.textContent = 'Salvar';
     if (er) { toast('Não salvou: ' + er.message); salvar.disabled = false; return; }
     toast('Página girada e salva'); barra.hidden = true;

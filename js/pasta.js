@@ -137,7 +137,14 @@ export async function telaPasta(token, pin = null) {
   <div style="height:16px"></div></div>`;
   app.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
     const x = itens.find(y => y.a.caminho === b.dataset.ver);
-    TC.verArquivo(x.a.caminho, x.titulo, { url: x.a.url });
+    // com o PIN, o próprio tripulante pode girar páginas de PDF de lado ou de cabeça para baixo
+    const salvarGiro = d.liberado && pin ? async rotacoes => {
+      const r = await sb.functions.invoke('pasta-tripulante', { body: { token, pin, girar: { caminho: x.a.caminho, rotacoes } } });
+      if (r.error) { let j = {}; try { j = await r.error.context.json(); } catch { } return { error: { message: j.erro || j.erro_pin || r.error.message } }; }
+      setTimeout(() => telaPasta(token, pin), 0);   // links novos: a pasta já mostra o arquivo girado
+      return { error: null };
+    } : null;
+    TC.verArquivo(x.a.caminho, x.titulo, { url: x.a.url, salvarGiro });
   });
   const ok = document.getElementById('pz-pin-ok');
   if (ok) {

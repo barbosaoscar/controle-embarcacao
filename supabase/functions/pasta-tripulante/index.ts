@@ -2,6 +2,7 @@
 // Recebe o código secreto do link, confere na tabela tripulante_links e devolve a lista com links temporários (1 hora).
 // Usa a chave de serviço que o próprio Supabase já coloca nas Edge Functions (não precisa configurar nada).
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { PDFDocument, degrees } from 'npm:pdf-lib@1.17.1';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -19,7 +20,7 @@ const pessoal = (coluna: string, nome?: string | null) => COL_PESSOAIS.includes(
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return resp('ok');
   try {
-    const { token, pin } = await req.json();
+    const { token, pin, girar } = await req.json();
     if (!token || !/^[A-Za-z0-9_-]{20,80}$/.test(String(token))) return resp({ erro: 'Link inválido' }, 400);
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 
@@ -36,6 +37,22 @@ Deno.serve(async (req) => {
       else if (r === 'sem_pin') return resp({ erro_pin: 'Ainda não tem PIN cadastrado. Peça ao Imediato.' }, 403);
       else if (String(r).startsWith('errado')) return resp({ erro_pin: `PIN errado. Restam ${String(r).split(':')[1]} tentativa(s).` }, 403);
       else return resp({ erro_pin: 'Não deu para conferir o PIN.' }, 403);
+    }
+    // Girar páginas de um PDF da própria pasta: só com o PIN do tripulante. Só muda a rotação da página, sem perder qualidade.
+    if (girar) {
+      if (!liberado) return resp({ erro: 'Para girar, abra a pasta com o seu PIN.' }, 403);
+      const { caminho, rotacoes } = girar;
+      if (!/\.pdf$/i.test(String(caminho)) || !Array.isArray(rotacoes) || rotacoes.length > 200) return resp({ erro: 'Só dá para girar PDF.' }, 400);
+      const { data: dono } = await sb.from('cert_arquivos').select('id').eq('tripulante_id', id).eq('caminho', caminho).maybeSingle();
+      if (!dono) return resp({ erro: 'Documento não é desta pasta.' }, 403);
+      const { data: arq, error: e1 } = await sb.storage.from('certificados').download(caminho);
+      if (e1 || !arq) return resp({ erro: 'Arquivo não encontrado.' }, 404);
+      const doc = await PDFDocument.load(new Uint8Array(await arq.arrayBuffer()), { ignoreEncryption: true });
+      doc.getPages().forEach((p, i) => { const g = Math.round(Number(rotacoes[i]) || 0); if (g % 90 === 0 && g) p.setRotation(degrees((((p.getRotation().angle + g) % 360) + 360) % 360)); });
+      const novo = await doc.save({ useObjectStreams: false });
+      const { error: e2 } = await sb.storage.from('certificados').upload(caminho, novo, { contentType: 'application/pdf', upsert: true });
+      if (e2) return resp({ erro: 'Não salvou: ' + e2.message }, 500);
+      return resp({ ok: true });
     }
     const { data: pinRow } = await sb.from('tripulante_pin').select('tripulante_id').eq('tripulante_id', id).maybeSingle();
 

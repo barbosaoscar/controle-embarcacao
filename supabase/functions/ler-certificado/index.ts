@@ -1,4 +1,4 @@
-// VERSÃO 8 (09/12/2026) — confira esta linha no Supabase depois de colar
+// VERSÃO 9 (09/12/2026) — confira esta linha no Supabase depois de colar
 // Edge Function do Supabase: lê um certificado (PDF ou foto) com o Claude Haiku e devolve tripulante, tipo e datas.
 // A chave fica só no Supabase (Edge Functions → Secrets → ANTHROPIC_API_KEY). Nunca no app nem no GitHub.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -70,7 +70,7 @@ A "confianca" mede só se você acertou o tripulante e o tipo de certificado. N�
 Use "observacao" só para algo realmente duvidoso (nome diferente, documento ilegível, dois certificados no mesmo arquivo).
 Documento emitido pela Marinha (Centro de Instrução Almirante Graça Aranha – CIAGA, Centro de Instrução Almirante Brás de Aguiar – CIABA, Capitania dos Portos, DPC) é documento da Marinha: procure a coluna no grupo "Certificados (1031 e 1034)". Ex.: APMA/APNT = Aperfeiçoamento para Oficial de Máquinas/Náutica; CFAQ = Formação de Aquaviários.
 Cartão ou comprovante de vacinação vai para a coluna da vacina (Antitetânica, Febre Amarela ou COVID); se tiver várias, escolha a que aparece com mais destaque.
-Assinatura: se o campo de assinatura do aluno, do instrutor ou do responsável estiver vazio, sem_assinatura = true e diga na observação qual assinatura falta. Se você recebeu só o texto extraído (sem imagem), sem_assinatura = false.
+Assinatura: se o campo de assinatura do aluno, do instrutor ou do responsável estiver vazio, sem_assinatura = true e diga na observação qual assinatura falta. Documento com QR code de verificação de autenticidade (ex.: "verifique a autenticidade", app VIO, validação online) ou com assinatura digital/eletrônica NÃO precisa de assinatura à mão: sem_assinatura = false e não comente assinatura. Se você recebeu só o texto extraído (sem imagem), sem_assinatura = false.
 Chouest Academy e Bram Academy são a MESMA plataforma de cursos da empresa: trate como iguais e nunca comente diferença entre elas (nem na observação nem na confiança).`;
 
     const corpo = JSON.stringify({
@@ -97,11 +97,11 @@ Chouest Academy e Bram Academy são a MESMA plataforma de cursos da empresa: tra
     const ini = resposta.indexOf('{'), fim = resposta.lastIndexOf('}');
     if (ini < 0 || fim <= ini) {
       const tipos = (j.content || []).map((c: any) => c.type).join(',') || 'vazio';
-      return resp({ erro: `[v8] A IA não devolveu JSON (parou por ${j.stop_reason}; blocos: ${tipos}; início: ${resposta.slice(0, 120) || '—'})` }, 502);
+      return resp({ erro: `[v9] A IA não devolveu JSON (parou por ${j.stop_reason}; blocos: ${tipos}; início: ${resposta.slice(0, 120) || '—'})` }, 502);
     }
     let dados: any;
     try { dados = JSON.parse(resposta.slice(ini, fim + 1)); }
-    catch { return resp({ erro: `[v8] JSON inválido da IA: ${resposta.slice(ini, ini + 120)}` }, 502); }
+    catch { return resp({ erro: `[v9] JSON inválido da IA: ${resposta.slice(ini, ini + 120)}` }, 502); }
     return resp({ ...dados, uso: j.usage, modelo: j.model });
   } catch (e) {
     return resp({ erro: String((e as Error)?.message || e) }, 500);
