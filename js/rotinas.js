@@ -87,7 +87,7 @@ export const ROTINAS = [
   { id: 'descarte', titulo: 'Solicitar descarte de resíduos no Fluig', tipo: 'sexta', semanas: [2] },
   { id: 'pratos-extras', titulo: 'Pratos extras', tipo: 'sexta', semanas: [2] },
   { id: 'gsstb', titulo: 'GSSTB', tipo: 'sexta', semanas: [3] },
-  { id: 'email-cert', titulo: 'E-mail com certificados a vencer', tipo: 'sexta', semanas: [3] },
+  { id: 'email-cert', titulo: 'E-mail com certificados a vencer', tipo: 'segunda_fim', rota: 'encerrar' },   // segunda-feira da semana do desembarque
   { id: '2071-2', titulo: 'Recebimento de Produtos (2º rancho)', codigo: '2071', tipo: 'sexta', semanas: [3] },
   // Rancho
   { id: 'rancho1', titulo: '1º pedido de rancho', tipo: 'rancho1' },
@@ -162,6 +162,7 @@ export function ocorrencias(e) {
         break;
       }
       case 'fim': push(r, vespera); break;
+      case 'segunda_fim': { let x = new Date(e.fim); while (x.getDay() !== 1) x = addDias(x, -1); push(r, x, { grupo: 'Final do embarque' }); break; }
       case 'algum': push(r, vespera, { grupo: 'Algum dia do embarque' }); break;
       case 'data': { const dt = d(r.data); if (dt >= addDias(e.inicio, -1) && dt <= e.fim) push(r, dt); break; }
       case 'periodica': { const dt = proximaDe(r); if (dt <= e.fim) push(r, dt, { periodica: true, grupo: 'Periódicas' }); break; }   // atrasada continua aparecendo
