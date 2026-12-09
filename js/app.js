@@ -233,6 +233,20 @@ function telaPin() {
 }
 function telaSemPerfil() {
   $app.innerHTML = `<div class="login"><div class="box"><h2>Usuário sem perfil</h2><p class="muted">Este login existe, mas ainda não tem perfil (admin ou bordo). Rode o bloco final do arquivo schema.sql no Supabase.</p><button class="btn ghost full" id="sair">Sair</button></div></div>`;
+  const bp = document.getElementById('spin');
+  if (bp) bp.onclick = async () => {
+    const a = document.getElementById('pin1').value.trim(), b = document.getElementById('pin2').value.trim();
+    if (!/^\d{6}$/.test(a)) return toast('O PIN precisa ter 6 números');
+    if (a !== b) return toast('Os dois PINs não são iguais');
+    if (!confirm('Trocar o PIN de bordo? Avise a tripulação do PIN novo.')) return;
+    bp.disabled = true; bp.textContent = 'Trocando…';
+    const r = await sb.functions.invoke('trocar-pin-bordo', { body: { pin: a } });
+    let erro = null; if (r.error) { try { erro = (await r.error.context.json()).erro; } catch { erro = r.error.message; } }
+    bp.disabled = false; bp.textContent = 'Trocar PIN de bordo';
+    if (erro) return toast(erro);
+    document.getElementById('pin1').value = document.getElementById('pin2').value = '';
+    toast('PIN de bordo trocado');
+  };
   document.getElementById('sair').onclick = sair;
 }
 async function sair() { await sb.auth.signOut(); S.papel = null; location.hash = ''; rotear(); }
@@ -997,6 +1011,10 @@ async function telaAjustes() {
   <div class="card"><div class="form"><div class="muted">Escolha o arquivo pacote-inicial.zip que o Claude te mandou. Pode importar de novo quando houver atualização.</div><input type="file" id="pac" accept=".zip" style="height:auto;padding:10px"><button class="btn" id="imp">Importar</button><div id="log" class="muted"></div></div></div>
   <div class="cap">ROTINAS</div>
   <div class="card pad"><div class="muted" style="margin-bottom:10px">Use ao começar a usar o app no meio de um embarque: marca como feito tudo que tinha data antes de hoje.</div><button class="btn ghost full" id="passadas">Marcar rotinas anteriores a hoje como feitas</button></div>
+  ${S.papel === 'admin' ? `<div class="cap">PIN DE BORDO</div>
+  <div class="card"><div class="form"><div class="muted">PIN de 6 números que a tripulação usa para entrar no app do barco. Ao trocar, os aparelhos conectados saem e pedem o PIN novo (em até 1 hora).</div>
+  <input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="PIN novo (6 números)"><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Repita o PIN novo">
+  <button class="btn" id="spin">Trocar PIN de bordo</button></div></div>` : ''}
   <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
   const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
   document.getElementById('spg').onclick = () => salvarCfg('pragas_cert', Object.fromEntries([...$app.querySelectorAll('.pg')].map(i => [i.dataset.k, i.value.trim()])));
@@ -1090,7 +1108,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '66 · 09/12';
+const VERSAO_APP = '67 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
