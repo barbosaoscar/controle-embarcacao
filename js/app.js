@@ -233,20 +233,6 @@ function telaPin() {
 }
 function telaSemPerfil() {
   $app.innerHTML = `<div class="login"><div class="box"><h2>Usuário sem perfil</h2><p class="muted">Este login existe, mas ainda não tem perfil (admin ou bordo). Rode o bloco final do arquivo schema.sql no Supabase.</p><button class="btn ghost full" id="sair">Sair</button></div></div>`;
-  const bp = document.getElementById('spin');
-  if (bp) bp.onclick = async () => {
-    const a = document.getElementById('pin1').value.trim(), b = document.getElementById('pin2').value.trim();
-    if (!/^\d{6}$/.test(a)) return toast('O PIN precisa ter 6 números');
-    if (a !== b) return toast('Os dois PINs não são iguais');
-    if (!confirm('Trocar o PIN de bordo? Avise a tripulação do PIN novo.')) return;
-    bp.disabled = true; bp.textContent = 'Trocando…';
-    const r = await sb.functions.invoke('trocar-pin-bordo', { body: { pin: a } });
-    let erro = null; if (r.error) { try { erro = (await r.error.context.json()).erro; } catch { erro = r.error.message; } }
-    bp.disabled = false; bp.textContent = 'Trocar PIN de bordo';
-    if (erro) return toast(erro);
-    document.getElementById('pin1').value = document.getElementById('pin2').value = '';
-    toast('PIN de bordo trocado');
-  };
   document.getElementById('sair').onclick = sair;
 }
 async function sair() { await sb.auth.signOut(); S.papel = null; location.hash = ''; rotear(); }
@@ -353,12 +339,12 @@ async function calendarioSemana(occ) {
   const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
   el.innerHTML = `<div class="calsem-nav"><button class="link" id="cs-ant">‹</button><span>${R.br(dias[0], false)} – ${R.br(dias[6], false)}</span><button class="link" id="cs-prox">›</button></div>
     <div class="week calsem">${dias.map((dt, i) => { const iso = isos[i], c = sit[iso] || {}, cats = [...new Set((feitos[iso] || []).map(x => x.cat))];
-      return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div><div class="n">${String(dt.getDate()).padStart(2, '0')}</div>
+      return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div>${c.ic || ''}<div class="n">${String(dt.getDate()).padStart(2, '0')}</div>
         <div class="p">${cats.map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; }).join('')}</div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
       ${lista.length ? lista.map(x => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i>${esc(x.titulo)}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
     <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
-    <div class="calsem-leg">${SV.legendaSituacoes().map(c => `<span><b style="background:${c.bg}"></b>${c.nome}</span>`).join('')}</div>`;
+    <div class="legenda-sit">${SV.legendaSituacoes().map(c => `<span><i style="background:${c.bg}">${c.ic}</i>${c.nome}</span>`).join('')}</div>`;
   el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
   el.querySelector('#cs-ant').onclick = () => { S.calSem = (S.calSem || 0) - 1; S.calDia = null; calendarioSemana(occ); };
   el.querySelector('#cs-prox').onclick = () => { S.calSem = (S.calSem || 0) + 1; S.calDia = null; calendarioSemana(occ); };
@@ -1062,6 +1048,20 @@ async function telaAjustes() {
     if (error) return toast(error.message); await carregarBase(); telaAjustes(); toast('Ajuste salvo');
   };
   $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { await sb.from('embarques').delete().eq('id', b.dataset.del); await carregarBase(); telaAjustes(); });
+  const bp = document.getElementById('spin');
+  if (bp) bp.onclick = async () => {
+    const a = document.getElementById('pin1').value.trim(), b = document.getElementById('pin2').value.trim();
+    if (!/^\d{6}$/.test(a)) return toast('O PIN precisa ter 6 números');
+    if (a !== b) return toast('Os dois PINs não são iguais');
+    if (!confirm('Trocar o PIN de bordo? Avise a tripulação do PIN novo.')) return;
+    bp.disabled = true; bp.textContent = 'Trocando…';
+    const r = await sb.functions.invoke('trocar-pin-bordo', { body: { pin: a } });
+    let erro = null; if (r.error) { try { erro = (await r.error.context.json()).erro; } catch { erro = r.error.message; } }
+    bp.disabled = false; bp.textContent = 'Trocar PIN de bordo';
+    if (erro) return toast(erro);
+    document.getElementById('pin1').value = document.getElementById('pin2').value = '';
+    toast('PIN de bordo trocado');
+  };
   document.getElementById('sair').onclick = sair;
   document.getElementById('push').onclick = ativarPush;
   document.getElementById('imp').onclick = importarPacote;
@@ -1143,7 +1143,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '69 · 09/12';
+const VERSAO_APP = '70 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
