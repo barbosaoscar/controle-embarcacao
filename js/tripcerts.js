@@ -400,7 +400,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   const { esc, toast } = C;
   const e = ext(caminho);
   const tipo = e === 'pdf' ? 'application/pdf' : e === 'png' ? 'image/png' : 'image/jpeg';
-  const nomeArq = `${String(titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
+  const nomeArq = `${String(opc.nome || titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
   const ov = document.createElement('div');
   ov.className = 'visor';
   ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
@@ -453,33 +453,99 @@ export async function versoes(tripId) {
   return data || [];
 }
 
-// ---------- Padrão de pastas e nomes (o mesmo das pastas físicas) ----------
-// <CARGO> <Primeiro> <Último>/<Letra>) <Grupo>/<CARGO> <Primeiro> <Último> - <Certificado> - Val. dd.mm.aaaa.pdf
-const PASTA = { 'SISPAT/ PB': 'A) SISPAT - PETROBRAS', 'Vacinas/ASO': 'B) Vacinas - ASO', 'Certificados (1031 e 1034)': 'C) Certificados (1031 e 1034)',
-  'Certificados de DP/ BTC': 'D) Certificados de DP - BTC', 'Bram Academy / NRs': 'E) Bram Academy - NRs', 'Contratual': 'F) Outros', 'Outros:': 'F) Outros' };
-const limpa = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' - ').replace(/\s+-\s+-\s+/g, ' - ').replace(/\s+/g, ' ').trim().replace(/[\s-]+$/, '');
+// ---------- Seções da pasta (mesma ordem na tela, no zip e na pasta do QR) ----------
+export const SECOES = [
+  { id: 'topo', titulo: 'CIR e ASO' }, { id: 'vac', titulo: 'Vacinas' }, { id: 'mar', titulo: 'Documentos Marinha' },
+  { id: 'dp', titulo: 'Certificados de DP' }, { id: 'nr', titulo: 'Certificados NR' }, { id: 'pb', titulo: 'Certificados Plataforma Petrobras' },
+  { id: 'bram', titulo: 'Certificados Bram' }, { id: 'con', titulo: 'Contratual' }, { id: 'out', titulo: 'Outros documentos' },
+];
+const LETRA = { topo: 'A) CIR e ASO', vac: 'B) Vacinas', mar: 'C) Documentos Marinha', dp: 'D) Certificados de DP', nr: 'E) Certificados NR',
+  pb: 'F) Certificados Plataforma Petrobras', bram: 'G) Certificados Bram', con: 'H) Contratual', out: 'I) Outros documentos', pes: 'J) Documentos pessoais' };
+const COL_PESSOAIS = new Set(['F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'CS']);
+const RX_PESSOAL = /\b(cpf|rg|identidade|t[ií]tulo\s+(de\s+)?eleit|passaporte|visto|cnh|habilita[cç][aã]o\s+de\s+motorista|carteira\s+nacional\s+de\s+habilita|pis|pasep|ctps|carteira\s+de\s+trabalho|certid[aã]o|escolaridade|diploma|hist[oó]rico\s+escolar|contrato|curr[ií]culo|foto\s*3x4|comprovante\s+de\s+resid)/i;
+const semAc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export function secaoDe(col) {
+  if (!col) return 'out';
+  if (COL_PESSOAIS.has(col.coluna)) return 'pes';
+  if (col.coluna === 'V' || col.coluna === 'O') return 'topo';
+  const g = col.grupo || '';
+  if (/vacina/i.test(g)) return 'vac';
+  if (/1031/.test(g)) return 'mar';
+  if (/\bDP\b/.test(g)) return 'dp';
+  if (/academy|NR/i.test(g)) return /^\s*NR\b/i.test(col.certificado || '') ? 'nr' : 'bram';
+  if (/sispat|PB/i.test(g)) return 'pb';
+  if (/contratual/i.test(g)) return 'con';
+  return 'out';
+}
+// documento avulso ("Outros"): pelo nome e pelo que a leitura do texto marcou (v.secao)
+export function secaoAvulso(v) {
+  const n = semAc(v.nome_original || v.caminho);
+  if (v.secao === 'pes' || RX_PESSOAL.test(n)) return 'pes';
+  if (/vacina|antitetan|febre amarela|covid/.test(n)) return 'vac';
+  if (v.secao === 'vac' || v.secao === 'mar') return v.secao;   // ex.: emitido pela Capitania dos Portos
+  if (/aquaviari|cfaq|apm[aq]?\b|caderneta de marit|graca aranha|bras de aguiar|marinha|capitania|\bdpc\b|stcw|\bcir\b/.test(n)) return 'mar';
+  if (/\bcpd\b|continuous prof|posicionamento dinamico|\bdp\b/.test(n)) return 'dp';
+  if (/\bnr\s*-?\s*\d/.test(n)) return 'nr';
+  if (v.secao === 'dp' || v.secao === 'nr' || v.secao === 'pb' || v.secao === 'bram') return v.secao;
+  if (/petrobr|sispat/.test(n)) return 'pb';
+  return 'out';
+}
+export const secaoArquivo = v => v.coluna === 'EXTRA' ? secaoAvulso(v) : secaoDe(C.S.cols.find(c => c.coluna === v.coluna));
+
+// ---------- Nome padrão do arquivo baixado ----------
+// <CARGO> <Primeiro> <Último> - <Certificado> - <carga horária> - Val. dd.mm.aaaa   (Marinha: sem carga horária)
+const limpa = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' - ').replace(/\s+-\s+-\s+/g, ' - ').replace(/\s+/g, ' ').trim().replace(/[\s-]+$/, '').replace(/^[\s-]+/, '');
 export function nomeCurto(t) {
   if (t.nome_curto) return `${t.cargo} ${t.nome_curto}`.trim();
   const p = t.nome.trim().split(/\s+/), lig = ['da', 'de', 'do', 'dos', 'das', 'e'];
   const seg = p.slice(1).find(w => !lig.includes(w.toLowerCase()));
   return `${t.cargo} ${p[0]}${seg ? ' ' + seg : ''}`;
 }
-function tituloLimpo(v, t) {
+const RX_HORAS = /\b(\d{1,3})\s*(h\b|hs\b|hrs?\b|horas?\b|min\b|minutos?\b)/i;
+function cargaHoraria(...fontes) {
+  for (const f of fontes) { const m = RX_HORAS.exec(f || ''); if (m) return /^m/i.test(m[2]) ? `${m[1]} min` : `${m[1]}h`; }
+  return '';
+}
+const semHoras = s => String(s || '').replace(/\s*\+?\s*\(?\s*\b\d{1,3}\s*(h|hs|hrs?|horas?|min|minutos?)\b\s*\)?/gi, ' ');
+const nrPadrao = s => String(s || '').replace(/\bNR\s*-?\s*(\d{1,2})\b\s*(e\s*\d{1,2}\b)?\s*-?\s*/i, (m, a, b) => `NR-${a.padStart(2, '0')}${b ? ' ' + b.trim() : ''} - `);
+export function tituloLimpo(v, t) {
   let s = String(v.nome_original || v.caminho.split('/').pop()).replace(/\.(pdf|jpe?g|png)$/i, '').replace(/^[0-9a-f]{8}-/, '').replace(/_/g, ' ');
-  s = s.replace(/^\s*\d+\)\s*/, '').replace(/\s*-?\s*val\.?\s*[\d.:/]+\s*$/i, '').replace(/\s*\(\d+\)\s*$/, '');
+  s = s.replace(/^\s*\d+\)\s*/, '').replace(/\s*-?\s*val\.?\s*[\d.:/]*\s*(pdf)?\s*$/i, '').replace(/\s*\(\d+\)\s*$/, '');
   const nomes = norm(t.nome);
-  const partes = s.split(/\s+-\s+/).filter(x => { const w = norm(x); return !(w.length && w.filter(y => nomes.includes(y)).length >= 1 && w.every(y => nomes.includes(y) || /^(imt|oqn|cmt|chm|scm|oqm|mnc|mnm|cza|taa|elt|on|om)$/.test(y))); });
+  const partes = s.split(/\s+[-–]\s+/).filter(x => { const w = norm(x); return !(w.length && w.filter(y => nomes.includes(y)).length >= 1 && w.every(y => nomes.includes(y) || /^(imt|oqn|cmt|chm|scm|oqm|mnc|mnm|cza|taa|elt|on|om)$/.test(y))); });
   return limpa(partes.join(' - ') || s);
 }
+// título do certificado (sem o nome da pessoa) + carga horária, como aparece na pasta
+export function tituloPadrao(v, t, col) {
+  const sec = col ? secaoDe(col) : secaoAvulso(v);
+  const orig = tituloLimpo(v, t);
+  let tipo = col && col.certificado ? col.certificado.replace(/\s*\(Validade[^)]*\)/i, '').replace(/^\s*\d+\)\s*/, '') : orig;
+  const horas = sec === 'mar' || sec === 'pes' ? '' : cargaHoraria(col ? orig : '', tipo);
+  if (col) {   // "+ (Reciclagem)" do nome da coluna só entra se o arquivo for mesmo de reciclagem
+    tipo = tipo.replace(/\s*(\+|\be\b)?\s*\(?\s*reciclagem\s*\)?/i, '');
+    if (/reciclagem/i.test(orig)) tipo += ' - Reciclagem';
+  }
+  tipo = limpa(nrPadrao(semHoras(tipo)).replace(/\s+-\s*$/, '').replace(/\s+-\s+-\s+/g, ' - '));
+  return horas ? `${tipo} - ${horas}` : tipo;
+}
+function validadeTxt(v, t) {
+  if (v.validade) return ` - Val. ${C.R.br(C.R.d(v.validade)).replace(/\//g, '.')}`;
+  const c = (C.S.cert || []).find(x => x.tripulante_id === t.id && x.coluna === v.coluna);
+  if (c && v.atual !== false) {
+    if (c.validade) return ` - Val. ${C.R.br(C.R.d(c.validade)).replace(/\//g, '.')}`;
+    if (/indeter/i.test(c.valor || '')) return ' - Val. Indeterminada';
+  }
+  return '';
+}
+export function nomePadrao(v, t) {
+  const col = v.coluna === 'EXTRA' ? null : C.S.cols.find(c => c.coluna === v.coluna);
+  return `${nomeCurto(t)} - ${tituloPadrao(v, t, col).slice(0, 110)}${validadeTxt(v, t)}`;
+}
 export function caminhoPadrao(v, t) {
-  const col = C.S.cols.find(c => c.coluna === v.coluna);
   const pessoa = nomeCurto(t);
-  let pasta, tipo;
-  if (col) { pasta = PASTA[col.grupo] || 'F) Outros'; tipo = limpa(col.certificado.replace(/\s*\(Validade[^)]*\)/i, '')); }
-  else { tipo = tituloLimpo(v, t); pasta = /petrobr|sispat|c[oó]digo de conduta|conflito de interesse|assedio|assédio|discrimina/i.test(tipo) ? 'A) SISPAT - PETROBRAS' : 'F) Outros'; }
+  let pasta = LETRA[secaoArquivo(v)] || LETRA.out;
   if (!v.atual) pasta = 'Histórico (vencidos e substituídos)';
-  const val = v.validade ? ` - Val. ${C.R.br(C.R.d(v.validade)).replace(/\//g, '.')}` : '';
-  return { pasta: `${pessoa}/${pasta}`, nome: `${pessoa} - ${tipo.slice(0, 110)}${val}.${ext(v.caminho)}` };
+  return { pasta: `${pessoa}/${pasta}`, nome: `${nomePadrao(v, t)}.${ext(v.caminho)}` };
 }
 
 async function juntarNoZip(zip, t, lista, log) {

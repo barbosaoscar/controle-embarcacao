@@ -43,11 +43,11 @@ Deno.serve(async (req) => {
       sb.from('tripulantes').select('id, nome, nome_curto, cargo, categoria, turma').eq('id', id).maybeSingle(),
       sb.from('certificados').select('tripulante_id, coluna, certificado, grupo, valor, validade, arquivo').eq('tripulante_id', id),
       sb.from('planilha_colunas').select('coluna, certificado, grupo, sem_validade, ordem').order('ordem'),
-      sb.from('cert_arquivos').select('id, coluna, caminho, nome_original, validade, atual').eq('tripulante_id', id).eq('atual', true),
+      sb.from('cert_arquivos').select('id, coluna, caminho, nome_original, validade, atual, secao').eq('tripulante_id', id).eq('atual', true),
     ]);
     if (!t.data) return resp({ erro: 'Tripulante não encontrado' }, 404);
 
-    const todosArq = (arqs.data || []).map((a) => ({ ...a, pessoal: pessoal(a.coluna, a.nome_original) }));
+    const todosArq = (arqs.data || []).map((a) => ({ ...a, pessoal: pessoal(a.coluna, a.nome_original) || a.secao === 'pes' }));
     const todosCert = (certs.data || []).map((c) => ({ ...c, pessoal: pessoal(c.coluna, c.certificado) }));
     const arqVisiveis = todosArq.filter((a) => liberado || !a.pessoal);
     const certVisiveis = todosCert.filter((c) => liberado || !c.pessoal);

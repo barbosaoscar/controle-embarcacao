@@ -5,7 +5,7 @@ Gira só o "ponteiro" de rotação da página (/Rotate) — não recomprime nem 
 Processa os arquivos ainda não verificados (cert_arquivos.verificado = false).
 O repositório é público: o log mostra só contagens, nunca nomes de arquivo ou de pessoas.
 """
-import io, os, re, subprocess, tempfile, unicodedata
+import io, os, re, subprocess, sys, tempfile, unicodedata
 import requests
 from pypdf import PdfReader, PdfWriter
 from PIL import Image
@@ -16,6 +16,23 @@ H = {'apikey': KEY, 'Authorization': f'Bearer {KEY}'}
 q = requests.utils.quote
 MARINHA = re.compile(r'capitania dos portos|capitania fluvial|delegacia da capitania|marinha do brasil|diretoria de portos|graca aranha|bras de aguiar|ciaga|ciaba|caderneta de inscricao e registro|\bcfaq\b|aquaviari')
 VACINA = re.compile(r'vacina|imuniza|febre amarela|antitetan|covid')
+PESSOAL = re.compile(r'\bcnh\b|carteira nacional de habilitacao|habilitacao de motorista|departamento (estadual|nacional) de transito|\bdetran\b|\bsenatran\b')
+CPD = re.compile(r'\bcpd\b|continuous profess|posicionamento dinamico|dynamic positioning|nautical institute')
+PETROBRAS = re.compile(r'petrobr')
+BRAM = re.compile(r'chouest|\bbram\b|bram offshore|bram academy')
+
+
+def classificar(texto, caminho):
+    """Seção de um documento avulso pelo texto (e pelo nome do arquivo)."""
+    nome = sem_acento(caminho); t = sem_acento(texto) + ' ' + nome
+    if PESSOAL.search(t): return 'pes'
+    if VACINA.search(nome): return 'vac'   # o nome manda: "vacinas" é vacina mesmo que o texto cite a Marinha
+    if MARINHA.search(t): return 'mar'
+    if VACINA.search(t): return 'vac'
+    if CPD.search(t): return 'dp'
+    if PETROBRAS.search(t): return 'pb'
+    if BRAM.search(t): return 'bram'
+    return None
 
 
 def sem_acento(s):
@@ -91,6 +108,35 @@ def tratar_img(dados, tmp, quer_texto, ext):
     return out.getvalue(), texto
 
 
+def reclassificar():
+    """Relê só o texto dos avulsos atuais e refaz a seção (sem mexer no arquivo)."""
+    linhas = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,secao&coluna=eq.EXTRA&atual=eq.true&order=id&limit=2000',
+                          headers=H, timeout=60).json()
+    cont = {}; erro = 0
+    for l in linhas:
+        caminho = l['caminho']; ext = caminho.rsplit('.', 1)[-1].lower()
+        try:
+            r = requests.get(f'{URL}/storage/v1/object/certificados/{q(caminho)}', headers=H, timeout=120)
+            if r.status_code != 200:
+                raise RuntimeError(r.status_code)
+            with tempfile.TemporaryDirectory() as tmp:
+                if ext == 'pdf':
+                    _, texto = tratar_pdf(r.content, tmp, True)
+                elif ext in ('jpg', 'jpeg', 'png'):
+                    _, texto = tratar_img(r.content, tmp, True, ext)
+                else:
+                    texto = ''
+            sec = classificar(texto, caminho)
+            cont[sec or '-'] = cont.get(sec or '-', 0) + 1
+            if sec != l.get('secao'):
+                requests.patch(f"{URL}/rest/v1/cert_arquivos?id=eq.{l['id']}", headers={**H, 'Content-Type': 'application/json'},
+                               json={'secao': sec}, timeout=30)
+        except Exception as e:
+            erro += 1
+            print('falha em um arquivo:', type(e).__name__)
+    print(f'avulsos relidos: {len(linhas)} · por seção: {cont} · falhas: {erro}')
+
+
 def main():
     linhas = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,coluna&verificado=eq.false&order=id&limit=2000',
                           headers=H, timeout=60).json()
@@ -119,13 +165,9 @@ def main():
                     raise RuntimeError(up.status_code)
                 gir += 1
             if avulso:
-                t = sem_acento(texto + ' ' + caminho)
-                if VACINA.search(sem_acento(caminho)):   # o nome manda: "vacinas" é vacina mesmo que o texto cite a Marinha
-                    upd['secao'] = 'vac'; marc += 1
-                elif MARINHA.search(t):
-                    upd['secao'] = 'mar'; marc += 1
-                elif VACINA.search(t):
-                    upd['secao'] = 'vac'; marc += 1
+                sec = classificar(texto, caminho)
+                if sec:
+                    upd['secao'] = sec; marc += 1
         except Exception as e:
             erro += 1
             upd = {'verificado': False}   # tenta de novo na próxima rodada
@@ -136,4 +178,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    reclassificar() if 'reclassificar' in sys.argv else main()

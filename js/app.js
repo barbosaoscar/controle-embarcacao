@@ -507,31 +507,9 @@ async function telaFormularios() {
 
 // ---------- Certificados ----------
 function certsDe(id) { return S.cert.filter(c => c.tripulante_id === id); }
-// Ordem da pasta de cada tripulante: CIR e ASO, vacinas, Marinha, DP, NRs, contratual, demais; pessoais e avulsos no fim
-const SECOES = [
-  { id: 'topo', titulo: 'CIR e ASO' }, { id: 'vac', titulo: 'Vacinas' }, { id: 'mar', titulo: 'Documentos Marinha' },
-  { id: 'dp', titulo: 'Certificados de DP' }, { id: 'nr', titulo: 'Bram Academy / NRs' }, { id: 'con', titulo: 'Contratual' }, { id: 'out', titulo: 'Demais certificados' },
-];
+// Ordem da pasta de cada tripulante (definida em tripcerts.js): CIR e ASO, vacinas, Marinha, DP, NRs, Petrobras, Bram, contratual, outros; pessoais à parte
+const { SECOES, secaoDe, secaoAvulso } = TC;
 const nomeGrupo = g => /1031/.test(g || '') ? 'Documentos Marinha' : (g || '');
-function secaoDe(col) {
-  if (col.coluna === 'V' || col.coluna === 'O') return 'topo';
-  const g = col.grupo || '';
-  if (/vacina/i.test(g)) return 'vac';
-  if (/1031/.test(g)) return 'mar';
-  if (/\bDP\b/.test(g)) return 'dp';
-  if (/academy|NR/i.test(g)) return 'nr';
-  if (/contratual/i.test(g)) return 'con';
-  return 'out';
-}
-// documento avulso ("Outros") que pelo nome é vacina ou da Marinha vai para a seção certa
-const semAcento = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-function secaoAvulso(v) {
-  if (v.secao === 'mar' || v.secao === 'vac') return v.secao;   // marcado pela verificação automática (ex.: emitido pela Capitania dos Portos)
-  const n = semAcento(v.nome_original || v.caminho);
-  if (/vacina|antitetan|febre amarela|covid/.test(n)) return 'vac';
-  if (/aquaviari|cfaq|apm[aq]?\b|caderneta de marit|graca aranha|bras de aguiar|marinha|capitania|\bdpc\b|stcw|\bcir\b/.test(n)) return 'mar';
-  return '';
-}
 // Documentos pessoais (RG, CPF, título, passaporte…): aparecem à parte e sem alarme vermelho
 const PESSOAIS = new Set(['F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'CS']);
 const ehPessoal = col => !!col && PESSOAIS.has(col.coluna);
@@ -611,20 +589,40 @@ async function telaTripulante(id) {
           <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1"><label>Validade</label><input type="date" id="cv-${k}" value="${c.validade || ''}"></div>
           <label style="display:flex;gap:6px;align-items:center;font-weight:500;padding-bottom:10px"><input type="checkbox" id="ci-${k}" style="width:auto;height:auto" ${/indeter/i.test(c.valor || '') ? 'checked' : ''}> Indeterminada</label></div>
           <button class="btn sm" data-cors="${k}">Salvar correção</button></div></div>` : '';
-      return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(col.certificado)}</div>${c.arquivo ? '' : '<div class="b"><span class="sem-pdf">sem PDF</span></div>'}</div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
+      return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(vers.find(v => v.atual && v.caminho === c.arquivo) || { coluna: col.coluna, caminho: '', nome_original: '' }, t, col))}</div>${c.arquivo ? '' : '<div class="b"><span class="sem-pdf">sem PDF</span></div>'}</div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
     };
-    const pes = linhas.filter(x => ehPessoal(x.col));
-    const linhaOutro = v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(v.nome_original || v.caminho.split('/').pop())}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc(v.nome_original || 'Documento')}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`;
-    const secoes = SECOES.map(sec => ({ ...sec, itens: linhas.filter(x => !ehPessoal(x.col) && secaoDe(x.col) === sec.id), avulsos: outros.filter(v => secaoAvulso(v) === sec.id) }))
-      .filter(s => s.itens.length || s.avulsos.length);
-    return secoes.map(s => `<div class="cap">${s.titulo} (${s.itens.length + s.avulsos.length})</div><div class="card" style="margin-top:0">${s.itens.map(x => item(x, false)).join('')}${s.avulsos.map(linhaOutro).join('')}</div>`).join('')
+    const hojeIso = R.iso(R.hoje());
+    const ehOscar = t.id === 'oscar-barbosa-dos-santos-neto';
+    // Oscar: vencidos e versões antigas descem para "Vencidos ou desatualizados", na mesma ordem das seções
+    const vencLinha = x => ehOscar && situacao(x.c, x.col).cls === 'v';
+    const vencAv = v => ehOscar && v.validade && v.validade < hojeIso;
+    const linhaOutro = v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, null))}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`;
+    const linhaAntiga = v => { const col = S.cols.find(c => c.coluna === v.coluna); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, col))}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · versão anterior</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`; };
+    const montar = (lin, avs, ant = []) => SECOES.map(sec => ({ ...sec,
+        itens: lin.filter(x => secaoDe(x.col) === sec.id),
+        avulsos: avs.filter(v => secaoAvulso(v) === sec.id),
+        antigas: ant.filter(v => TC.secaoArquivo(v) === sec.id) }))
+      .filter(s => s.itens.length || s.avulsos.length || s.antigas.length);
+    const bloco = (s, sub) => `<div class="cap${sub ? ' sub' : ''}">${s.titulo} (${s.itens.length + s.avulsos.length + s.antigas.length})</div><div class="card" style="margin-top:0">${s.itens.map(x => item(x, false)).join('')}${s.avulsos.map(linhaOutro).join('')}${s.antigas.map(linhaAntiga).join('')}</div>`;
+    const naoPes = linhas.filter(x => !ehPessoal(x.col));
+    const avNaoPes = outros.filter(v => secaoAvulso(v) !== 'pes');
+    const secoes = montar(naoPes.filter(x => !vencLinha(x)), avNaoPes.filter(v => !vencAv(v)));
+    const pes = linhas.filter(x => ehPessoal(x.col)), pesAv = outros.filter(v => secaoAvulso(v) === 'pes');
+    const vencidas = ehOscar ? montar(naoPes.filter(vencLinha), avNaoPes.filter(vencAv), antigas) : [];
+    return secoes.map(s => bloco(s)).join('')
       + (!secoes.length ? '<div class="vazio">Sem certificados registrados.</div>' : '')
-      + (pes.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}</div>` : '')
-      + (() => { const resto = outros.filter(v => !secaoAvulso(v)); return resto.length ? `<div class="cap">Outros documentos (${resto.length})</div><div class="card" style="margin-top:0">${resto.map(linhaOutro).join('')}</div>` : ''; })();
+      + (pes.length + pesAv.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length + pesAv.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}${pesAv.map(linhaOutro).join('')}</div>` : '')
+      + (vencidas.length ? `<div class="cap venc">Vencidos ou desatualizados</div>${vencidas.map(s => bloco(s, true)).join('')}` : '');
   })()}
-  ${antigas.length ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna)}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" data-nome="${esc((S.cols.find(c => c.coluna === v.coluna)?.certificado || v.coluna) + ' (versão anterior)')}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
+  ${antigas.length && t.id !== 'oscar-barbosa-dos-santos-neto' ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, S.cols.find(c => c.coluna === v.coluna)))}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
   <div style="height:16px"></div></div>`;
-  $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => TC.verArquivo(b.dataset.pdf, `${TC.nomeCurto(t)} - ${b.dataset.nome || 'Documento'}`));
+  // ver e baixar com o nome padrão: cargo, nome, certificado, carga horária, validade
+  $app.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => {
+    const cam = b.dataset.pdf;
+    const v = vers.find(x => x.caminho === cam) || (() => { const c = S.cert.find(x => x.tripulante_id === id && x.arquivo === cam); return { caminho: cam, coluna: c?.coluna || 'EXTRA', validade: c?.validade || null, atual: true, nome_original: '' }; })();
+    const nome = TC.nomePadrao(v, t);
+    TC.verArquivo(cam, nome, { nome });
+  });
   // ⋯ de cada certificado: não acompanhar, corrigir validade, excluir
   const certDe = k => S.cert.find(c => c.tripulante_id === id && c.coluna === k);
   $app.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const el = document.getElementById('ac-' + b.dataset.menu); el.hidden = !el.hidden; });
