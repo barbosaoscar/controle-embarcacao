@@ -268,18 +268,16 @@ async function salvarProxima(id, iso) {
   if (error) { toast('Não salvou: ' + error.message); return false; }
   S.cfg.periodicas = p; R.definirProximas(p); return true;
 }
-// rotina periódica: marcar feito pergunta o dia em que foi feita e já agenda a próxima
-async function marcarPeriodica(o) {
-  const feito = await pedirData(o.titulo, 'Em que dia foi feita? A próxima é contada a partir dela.', R.iso(R.hoje()));
+// rotina periódica: sempre se informa o dia em que FOI FEITA; o app calcula a próxima (feita + intervalo)
+async function marcarPeriodica(o, padrao) {
+  const feito = await pedirData(o.titulo, 'Em que dia foi feita? A próxima é calculada a partir dela.', padrao || R.iso(R.hoje()));
   if (!feito) return;
   const prox = R.iso(R.addMeses(R.d(feito), o.meses));
-  await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito });   // histórico
-  if (await salvarProxima(o.id, prox)) { toast(`Feito em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(); }
+  await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito });   // histórico (vai para formulários e passagem de serviço)
+  if (await salvarProxima(o.id, prox)) { toast(`Feita em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(); }
 }
-async function alterarData(o) {
-  const nova = await pedirData(o.titulo, 'Nova data prevista para esta rotina:', R.iso(o.data));
-  if (nova && await salvarProxima(o.id, nova)) { toast('Data alterada para ' + R.br(R.d(nova))); rotear(); }
-}
+const ultimaFeita = r => R.addMeses(R.proximaDe(r), -r.meses);
+const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
 async function marcar(o, el) {
   if (o.periodica) return marcarPeriodica(o);
   const dt = R.iso(o.data);
@@ -298,7 +296,7 @@ function linhaRotina(o, h) {
   const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
   const extra = [o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.periodica ? `<button class="link" data-altdata="${esc(o.chave)}">alterar data</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
+  const link = o.periodica ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
@@ -389,7 +387,7 @@ function telaRotinas() {
     const btn = mes ? `<button class="link" style="font-size:11px;padding:0" data-turmaa="${mes}">${turmaA ? 'Desfazer Turma A' : 'Este mês é da Turma A'}</button>` : '';
     return `<div class="cap" style="display:flex;justify-content:space-between;align-items:center"><span>${esc(nome.toUpperCase())}</span>${btn}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`;
   }).join('')}
-  <div class="cap">PRÓXIMAS DATAS DAS PERIÓDICAS</div><div class="card" style="margin-top:0">${R.ROTINAS.filter(r => r.tipo === 'periodica').map(r => { const dt = R.proximaDe(r); return `<div class="item"><div class="tx"><div class="a">${esc(r.titulo)}</div><div class="b ${dt < h ? 'late-t' : ''}">próxima ${R.SEMANA[dt.getDay()]} ${R.br(dt)}</div></div><button class="link" data-altper="${r.id}">alterar data</button></div>`; }).join('')}</div>
+  <div class="cap">PRÓXIMAS DATAS DAS PERIÓDICAS</div><div class="card" style="margin-top:0">${R.ROTINAS.filter(r => r.tipo === 'periodica').map(r => { const dt = R.proximaDe(r); return `<div class="item"><div class="tx"><div class="a">${esc(r.titulo)}</div><div class="b ${dt < h ? 'late-t' : ''}">feita ${R.br(ultimaFeita(r))} · próxima ${R.SEMANA[dt.getDay()]} ${R.br(dt)}</div></div><button class="link" data-altper="${r.id}">corrigir data feita</button></div>`; }).join('')}</div>
   <div style="height:16px"></div></div>`;
   ligarChecks(occ);
   $app.querySelectorAll('[data-altper]').forEach(b => b.onclick = () => { const r = R.ROTINAS.find(x => x.id === b.dataset.altper); alterarData({ ...r, data: R.proximaDe(r) }); });
@@ -1057,7 +1055,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '62 · 09/12';
+const VERSAO_APP = '63 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
