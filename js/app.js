@@ -381,7 +381,7 @@ function telaRotinas() {
   const h = R.hoje();
   if (!atual) return;
   const grupos = {};
-  for (const o of occ) { const g = o.mensal ? 'Mensal BRAM · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
+  for (const o of occ) { const g = o.mensal ? (o.cat || 'Mensal BRAM') + ' · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Rotinas do embarque</div><div class="t2">${R.br(atual.inicio)} a ${R.br(atual.fim)}</div></header>
   ${Object.entries(grupos).map(([g, os]) => {
     const [nome, mes] = g.split('|');
@@ -1057,7 +1057,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '61 · 09/12';
+const VERSAO_APP = '62 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

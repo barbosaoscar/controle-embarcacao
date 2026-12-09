@@ -100,8 +100,8 @@ export const ROTINAS = [
   { id: 'odm', titulo: 'Controle Mensal ODM (Unisea)', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
   // Mensal BRAM
   { id: 'bram-epi', titulo: 'Inspeção Mensal de EPI', tipo: 'mensal_bram' },
-  { id: 'bram-cabo-guindaste', titulo: 'Formulário mensal – Cabo de Aço do Guindaste (1274)', codigo: '1274', tipo: 'mensal_bram' },
-  { id: 'bram-cabo-turco', titulo: 'Formulário mensal – Cabo de Aço do Turco do Bote (1274)', codigo: '1274', tipo: 'mensal_bram' },
+  { id: 'bram-cabo-guindaste', titulo: 'Formulário mensal – Cabo de Aço do Guindaste (1274)', codigo: '1274', tipo: 'mensal_bram', cat: 'Formulários mensais' },
+  { id: 'bram-cabo-turco', titulo: 'Formulário mensal – Cabo de Aço do Turco do Bote (1274)', codigo: '1274', tipo: 'mensal_bram', cat: 'Formulários mensais' },
   { id: 'bram-inv-ferramentas', titulo: 'Inventário de Ferramentas Manuais', tipo: 'mensal_bram' },
   { id: 'bram-ferramentas', titulo: 'Verificação Mensal de Ferramentas e Equip. Manuais', tipo: 'mensal_bram' },
   { id: 'bram-amarracao', titulo: 'Cabos de Amarração e Reboque de Emergência', tipo: 'mensal_bram' },
@@ -157,7 +157,7 @@ export function ocorrencias(e) {
           const [y, mo] = m.split('-').map(Number);
           const ultimo = new Date(y, mo + 1, 0);
           const prazo = ultimo < e.fim ? ultimo : vespera;
-          push(r, prazo, { mensal: MESES[mo], grupo: 'Mensal BRAM' });
+          push(r, prazo, { mensal: MESES[mo], grupo: r.cat || 'Mensal BRAM' });
         }
         break;
       }
