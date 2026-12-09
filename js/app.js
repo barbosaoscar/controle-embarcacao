@@ -872,7 +872,7 @@ function onlinePendente(trein) {
 }
 function textoOnline(t, itens) {
   const nome = (t.nome_curto || t.nome).split(' ')[0];
-  return `Olá, ${nome}! Você já fez a parte prática a bordo destes cursos:\n` + itens.map(({ col, p }) => `• ${col?.certificado || p.coluna} (prática em ${R.br(R.d(p.data))})`).join('\n') + `\nFalta concluir a parte online na Bram Academy. Assim que sair o certificado, me manda o PDF por aqui. Obrigado!`;
+  return `Olá, ${nome}! Você já fez a parte prática a bordo destes cursos:\n` + itens.map(({ col, p }) => `• ${col?.certificado || p.coluna} (prática em ${R.br(R.d(p.data))})`).join('\n') + `\nFalta concluir a parte online na Bram Academy. Assim que sair o certificado, me manda o PDF ASSINADO por aqui. Obrigado!`;
 }
 async function telaFaltando() {
   if (!S.cols.length) await carregarCert();
@@ -1108,7 +1108,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '67 · 09/12';
+const VERSAO_APP = '68 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
