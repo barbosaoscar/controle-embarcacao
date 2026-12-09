@@ -591,7 +591,12 @@ async function telaTripulante(id) {
       const indet = /indeter/i.test(c?.valor || ''), validade = c?.validade || v?.validade || '';
       const ck = (nome, on, txt) => `<label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" name="${nome}" ${on ? 'checked' : ''} style="width:auto;height:auto"> ${txt}</label>`;
       const cats = [['', `Automática (${ext ? (SECOES.find(x => x.id === secaoAvulso({ ...v, secao_fixa: false }))?.titulo || 'Documentos pessoais') : ''})`], ...SECOES.map(x => [x.id, x.titulo]), ['pes', 'Documentos pessoais']];
-      return `<div class="acoes ed" id="ac-${k}" hidden><div class="form" style="padding:4px 0 0">
+      const ex = ext ? `data-apagar="${v.id}"` : `data-exc="${esc(col.coluna)}"`;
+      return `<div class="acoes" id="ac-${k}" hidden>
+        <button class="btn sm ghost" data-edabrir="${k}">✏️ Corrigir documento</button>
+        ${ext ? '' : `<button class="btn sm ghost" data-ign="${esc(col.coluna)}">${c?.ignorar ? '🔔 Voltar a acompanhar' : '🔕 Não acompanhar renovação'}</button>`}
+        <button class="btn sm ghost" ${ex} style="color:var(--red2)">🗑 Excluir</button>
+      </div><div class="acoes ed" id="ed-${k}" hidden><div class="form" style="padding:4px 0 0">
         <label>Certificado</label><select name="col">${TC.opcoesCol(ext ? 'EXTRA' : col.coluna)}</select>
         <div data-so-extra ${ext ? '' : 'hidden'}><label>Nome do documento</label><input name="titulo" value="${esc(ext ? TC.tituloLimpo(v, t) : (col.certificado || ''))}">
           <label>Categoria na pasta</label><select name="secao">${cats.map(([id, tt]) => `<option value="${id}" ${v?.secao_fixa && v.secao === id ? 'selected' : ''}>${esc(tt)}</option>`).join('')}</select></div>
@@ -600,9 +605,8 @@ async function telaTripulante(id) {
         ${ck('indet', indet, 'Validade indeterminada')}
         <label>Número</label><input name="numero" value="${esc(v?.numero || '')}">
         ${v ? ck('semass', v.sem_assinatura, '✍️ Sem assinatura (pendência)') : ''}
-        ${ck('ignorar', c?.ignorar, '🔕 Não acompanhar renovação')}
-        <div style="display:flex;gap:8px;margin-top:4px"><button class="btn sm" style="flex:2" data-edsalvar="${k}">Salvar alterações</button>
-        <button class="btn sm ghost" style="flex:1;color:var(--red2)" ${ext ? `data-apagar="${v.id}"` : `data-exc="${esc(col.coluna)}"`}>🗑 Excluir</button></div></div></div>`;
+        <div style="display:flex;gap:8px;margin-top:4px"><button class="btn sm" style="flex:2" data-edsalvar="${k}">Salvar correção</button>
+        <button class="btn sm ghost" style="flex:1" data-edfechar="${k}">Cancelar</button></div></div></div>`;
     };
     const item = ({ col, c }, pes) => {
       const s = situacao(c, col), k = esc(col.coluna);
@@ -645,18 +649,30 @@ async function telaTripulante(id) {
   });
   // ⋯ de cada certificado: não acompanhar, corrigir validade, excluir
   const certDe = k => S.cert.find(c => c.tripulante_id === id && c.coluna === k);
-  $app.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const el = document.getElementById('ac-' + b.dataset.menu); el.hidden = !el.hidden; });
+  $app.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => {
+    const k = b.dataset.menu, el = document.getElementById('ac-' + k), ed = document.getElementById('ed-' + k);
+    if (!ed.hidden) { ed.hidden = true; el.hidden = true; return; }
+    el.hidden = !el.hidden;
+  });
+  $app.querySelectorAll('[data-edabrir]').forEach(b => b.onclick = () => { const k = b.dataset.edabrir; document.getElementById('ac-' + k).hidden = true; document.getElementById('ed-' + k).hidden = false; });
+  $app.querySelectorAll('[data-edfechar]').forEach(b => b.onclick = () => { document.getElementById('ed-' + b.dataset.edfechar).hidden = true; });
+  $app.querySelectorAll('[data-ign]').forEach(b => b.onclick = async () => {
+    const c = certDe(b.dataset.ign);
+    const { error } = await sb.from('certificados').update({ ignorar: !c.ignorar }).eq('tripulante_id', id).eq('coluna', c.coluna);
+    if (error) return toast(error.message);
+    toast(c.ignorar ? 'Volta a ser acompanhado' : 'Não vai mais cobrar renovação deste'); await carregarCert(); telaTripulante(id);
+  });
   $app.querySelectorAll('.acoes.ed').forEach(box => {
     const sel = box.querySelector('[name=col]'), ind = box.querySelector('[name=indet]'), val = box.querySelector('[name=validade]');
     sel.onchange = () => { box.querySelector('[data-so-extra]').hidden = sel.value !== 'EXTRA'; };
     ind.onchange = () => { val.disabled = ind.checked; };
   });
   $app.querySelectorAll('[data-edsalvar]').forEach(b => b.onclick = async () => {
-    const k = b.dataset.edsalvar, { c, col, v } = ED[k], box = document.getElementById('ac-' + k);
+    const k = b.dataset.edsalvar, { c, col, v } = ED[k], box = document.getElementById('ed-' + k);
     const g = n => box.querySelector(`[name=${n}]`), ch = n => !!g(n)?.checked;
     const de = col ? col.coluna : 'EXTRA', para = g('col').value;
     if (!para) return toast('Escolha o certificado');
-    const f = { emissao: g('emissao').value || null, indet: ch('indet'), validade: ch('indet') ? null : (g('validade').value || null), numero: g('numero').value.trim() || null, semass: ch('semass'), ignorar: ch('ignorar'), titulo: g('titulo').value.trim(), secao: g('secao').value };
+    const f = { emissao: g('emissao').value || null, indet: ch('indet'), validade: ch('indet') ? null : (g('validade').value || null), numero: g('numero').value.trim() || null, semass: ch('semass'), ignorar: !!c?.ignorar, titulo: g('titulo').value.trim(), secao: g('secao').value };
     if (para === 'EXTRA' && !f.titulo) return toast('Escreva o nome do documento');
     if (para === 'EXTRA' && !v) return toast('Este certificado não tem PDF: não dá para virar “Outro documento”');
     b.disabled = true; b.textContent = 'Salvando…';
@@ -683,7 +699,7 @@ async function telaTripulante(id) {
       if (de !== 'EXTRA' && para !== de) ok(await sb.from('certificados').delete().eq('tripulante_id', id).eq('coluna', de));   // sai do tipo antigo
       toast(para !== de ? 'Salvo e movido para o tipo novo' : 'Alterações salvas');
       await carregarCert(); telaTripulante(id);
-    } catch (e) { toast('Não salvou: ' + (e.message || e)); b.disabled = false; b.textContent = 'Salvar alterações'; }
+    } catch (e) { toast('Não salvou: ' + (e.message || e)); b.disabled = false; b.textContent = 'Salvar correção'; }
   });
   $app.querySelectorAll('[data-exc]').forEach(b => b.onclick = async () => {
     const k = b.dataset.exc, c = certDe(k), col = S.cols.find(x => x.coluna === k);
@@ -1004,7 +1020,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '56 · 09/12';
+const VERSAO_APP = '57 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
