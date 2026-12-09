@@ -127,6 +127,7 @@ function htmlItem(x) {
       <div style="flex:1;min-width:0"><label>Validade${semVal ? ' (não vence)' : ''}</label><input type="date" data-k="validade" value="${f.validade || ''}" ${f.indet ? 'disabled' : ''}></div></div>
       <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" data-k="indet" ${f.indet ? 'checked' : ''} style="width:auto;height:auto"> Validade indeterminada</label>
       <label>Número</label><input data-k="numero" value="${esc(f.numero || '')}">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" data-k="semass" ${f.semass ? 'checked' : ''} style="width:auto;height:auto"> ✍️ Sem assinatura (fica marcado como pendência)</label>
       <div style="display:flex;gap:8px"><button class="btn" style="flex:2" data-salvar="${x.id}" ${x.estado === 'salvando' ? 'disabled' : ''}>${x.estado === 'salvando' ? 'Salvando…' : 'Salvar certificado'}</button><button class="btn ghost" style="flex:1" data-desc="${x.id}">Descartar</button></div>
     </div></div>`;
   }
@@ -268,7 +269,7 @@ async function ler(x, preTrip) {
     if (data.confianca === 'baixa') x.duvida = true;
     // certificado sem assinatura: avisa e só salva quando você clicar
     if (data.sem_assinatura === true || /assinatura|assinad/i.test(data.observacao || '')) {
-      x.duvida = true;
+      x.duvida = true; x.f.semass = true;
       if (!/assinatura/i.test(x.obs || '')) x.obs = 'Parece estar sem assinatura. Confira antes de salvar. ' + (x.obs || '');
     }
   } catch (e) {
@@ -378,7 +379,7 @@ async function salvar(x, lote = false) {
         await sb.from('cert_arquivos').delete().in('id', velhos.map(v => v.id));
       }
     }
-    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destinoFinal, nome_original: extra ? f.titulo.trim() : x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email() });
+    let r = await sb.from('cert_arquivos').insert({ tripulante_id: t.id, coluna: col.coluna, caminho: destinoFinal, nome_original: extra ? f.titulo.trim() : x.arquivo.name, emissao: f.emissao || null, validade: f.indet ? null : (f.validade || null), numero: f.numero || null, atual: true, enviado_por: C.email(), sem_assinatura: !!f.semass });
     if (r.error) throw r.error;
     if (extra) { FILA.splice(FILA.indexOf(x), 1); if (!lote) { toast(`${f.titulo} de ${t.nome.split(' ')[0]} salvo`); await C.carregarCert(); C.redesenhar(); } return true; }
     // 3. planilha geral
