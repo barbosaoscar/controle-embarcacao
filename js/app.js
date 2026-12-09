@@ -288,7 +288,7 @@ async function marcarPeriodica(o, padrao) {
   const feito = await pedirData(o.titulo, 'Em que dia foi feita? A próxima é calculada a partir dela.', padrao || R.iso(R.hoje()));
   if (!feito) return;
   const prox = R.iso(R.addMeses(R.d(feito), o.meses));
-  await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito });   // histórico (vai para formulários e passagem de serviço)
+  await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });   // histórico (vai para formulários e passagem de serviço)
   if (await salvarProxima(o.id, prox)) { toast(`Feita em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(); }
 }
 const ultimaFeita = r => R.addMeses(R.proximaDe(r), -r.meses);
@@ -310,9 +310,10 @@ async function marcar(o, el) {
     await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
     S.feitos.delete(o.chave);
   } else {
-    const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: dt });
+    const feito = R.iso(R.hoje());
+    const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: dt, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });
     if (error) return toast('Não consegui salvar: ' + error.message);
-    S.feitos.add(o.chave);
+    S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito;
   }
   rotear();
 }
@@ -328,6 +329,39 @@ function linhaRotina(o, h) {
 function ligarChecks(occ) {
   $app.querySelectorAll('.chk[data-k]').forEach(b => b.onclick = () => marcar(occ.find(o => o.chave === b.dataset.k), b));
   $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => { const o = occ.find(x => x.chave === b.dataset.altdata); return o.periodica ? alterarData(o) : marcarMensal(o, S.feitoEm?.[o.chave]); });
+}
+// ---------- Calendário da semana no Início: cor do dia = situação do navio; pontinhos = o que foi feito ----------
+const CAT_FEITO = { mensal: { cor: '#7B4FD0', nome: 'Formulário mensal' }, semanal: { cor: '#2F7FD8', nome: 'Formulário semanal' }, rotina: { cor: '#E09A00', nome: 'Rotinas (lubrificação, certificações…)' }, servico: { cor: '#2F9E44', nome: 'Serviço realizado' } };
+function catRotina(r) { return r?.tipo === 'mensal_bram' ? 'mensal' : r?.tipo === 'sexta' && (r.form || r.codigo) ? 'semanal' : 'rotina'; }
+async function calendarioSemana(occ) {
+  const el = document.getElementById('cal-semana'); if (!el) return;
+  const h = R.hoje();
+  const base = R.addDias(h, -((h.getDay() + 6) % 7) + 7 * (S.calSem || 0));
+  const dias = Array.from({ length: 7 }, (_, i) => R.addDias(base, i)), isos = dias.map(R.iso);
+  const de = isos[0], ate = isos[6];
+  const [sit, rf, sv] = await Promise.all([
+    SV.situacoesDias(isos).catch(() => ({})),
+    sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(base, -45))).lte('data_ref', R.iso(R.addDias(base, 45))),
+    sb.from('servicos').select('data,titulo').eq('status', 'concluido').gte('data', de).lte('data', ate),
+  ]);
+  const feitos = {};   // iso -> [{cat, titulo}]
+  const add = (iso, cat, titulo) => { if (iso >= de && iso <= ate) (feitos[iso] ||= []).push({ cat, titulo }); };
+  (rf.data || []).forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(f.feito_em || f.data_ref, catRotina(r), r?.titulo || f.rotina_id); });
+  (sv.data || []).forEach(x => add(x.data, 'servico', x.titulo));
+  const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
+  S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
+  const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
+  el.innerHTML = `<div class="calsem-nav"><button class="link" id="cs-ant">‹</button><span>${R.br(dias[0], false)} – ${R.br(dias[6], false)}</span><button class="link" id="cs-prox">›</button></div>
+    <div class="week calsem">${dias.map((dt, i) => { const iso = isos[i], c = sit[iso] || {}, cats = [...new Set((feitos[iso] || []).map(x => x.cat))];
+      return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div><div class="n">${String(dt.getDate()).padStart(2, '0')}</div>
+        <div class="p">${cats.map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; }).join('')}</div>
+    <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
+      ${lista.length ? lista.map(x => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i>${esc(x.titulo)}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
+    <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
+    <div class="calsem-leg">${SV.legendaSituacoes().map(c => `<span><b style="background:${c.bg}"></b>${c.nome}</span>`).join('')}</div>`;
+  el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
+  el.querySelector('#cs-ant').onclick = () => { S.calSem = (S.calSem || 0) - 1; S.calDia = null; calendarioSemana(occ); };
+  el.querySelector('#cs-prox').onclick = () => { S.calSem = (S.calSem || 0) + 1; S.calDia = null; calendarioSemana(occ); };
 }
 // Avisos do início: planilhas da empresa ainda não importadas neste embarque e limpeza dos tanques perto de vencer
 async function avisosInicio(atual) {
@@ -383,13 +417,13 @@ async function telaInicio() {
     ${atual.aBordo ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></div>
   </header>
 
-  <div id="avisos-inicio"></div>
   <section class="card pad float ${S.calAberto || pend.length ? '' : 'hidden'}" id="pend">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:14px">Rotinas em aberto</b><span style="font-size:12px;color:${pend.length ? 'var(--red2)' : 'var(--green)'};font-weight:600">${pend.length ? pend.length + ' pendente' + (pend.length > 1 ? 's' : '') : 'tudo em dia'}</span></div>
-    <div class="week">${dias.map(dt => `<div class="${R.iso(dt) === R.iso(h) ? 'on' : ''}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div><div class="n">${String(dt.getDate()).padStart(2, '0')}</div><div class="p">${cor(dt) ? `<i style="background:${cor(dt)}"></i>` : ''}</div></div>`).join('')}</div>
+    <div id="cal-semana"></div>
     ${pend.length ? pend.map(o => linhaRotina(o, h)).join('') : '<div class="vazio">Nenhuma rotina atrasada.</div>'}
   </section>
 
+  <div id="avisos-inicio"></div>
   ${atual.aBordo && proxSexta ? `
   <div class="sec"><h2>${R.iso(proxSexta) === R.iso(h) ? 'Hoje' : 'Sexta ' + R.br(proxSexta, false)} · semanais</h2><span>Semana ${semIdx} de ${sextas.length}</span></div>
   <div class="card">
@@ -406,6 +440,7 @@ async function telaInicio() {
   ligarChecks(occ);
   SV.resumoHoje(R).then(r => { const el = document.getElementById('serv-hoje-b'); if (el) el.textContent = r.total ? `${r.feitos} de ${r.total} concluído(s)${r.andamento ? ' · ' + r.andamento + ' em andamento' : ''}` : 'Dia ainda não aberto · toque para abrir'; }).catch(() => { });
   avisosInicio(atual);
+  calendarioSemana(occ);
 }
 
 // ---------- Tempo e maré ----------
@@ -1108,7 +1143,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '68 · 09/12';
+const VERSAO_APP = '69 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

@@ -39,6 +39,12 @@ function sitDia(iso) {
 }
 function visual(iso) { return !C.aBordo(iso) ? 'folga' : situacao(iso); }
 function corDe(k) { return COR_SIT[k] || NEUTRO[k]; }
+// cor e ícone da situação de cada dia (fora de barra, fundeado, atracado, docagem, folga), para o calendário do Início
+export async function situacoesDias(isos) {
+  await carregarEstadias();
+  return Object.fromEntries(isos.map(i => { const k = visual(i), c = corDe(k); return [i, { ...c, k, ic: ICS[k](c.fg) }]; }));
+}
+export const legendaSituacoes = () => Object.entries({ ...COR_SIT, folga: NEUTRO.folga }).map(([k, c]) => ({ k, ...c, ic: ICS[k](c.fg) }));
 function inicioRun(iso) {
   const { R } = C; const a = sitDia(iso); let d = R.d(iso);
   for (let i = 0; i < 400; i++) { const p = R.addDias(d, -1), b = sitDia(R.iso(p)); if (b.tipo !== a.tipo || (b.local || '') !== (a.local || '') || R.iso(p) < (V.sits[0]?.data || '0')) break; d = p; }
