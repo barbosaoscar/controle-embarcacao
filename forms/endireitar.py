@@ -31,6 +31,13 @@ def osd(png):
     return int(m.group(1)) % 360
 
 
+def osd_ok(png):
+    """A leitura de orientação deu certo e a página já está em pé."""
+    r = subprocess.run(['tesseract', png, '-', '--psm', '0'], capture_output=True, text=True)
+    c = re.search(r'Orientation confidence: ([\d.]+)', r.stdout)
+    return bool(c and float(c.group(1)) >= 2.5)
+
+
 def texto_ocr(png):
     return subprocess.run(['tesseract', png, '-', '-l', 'por', '--psm', '3'], capture_output=True, text=True).stdout
 
@@ -41,13 +48,17 @@ def tratar_pdf(dados, tmp, quer_texto):
     w = PdfWriter(clone_from=rd)
     mudou, texto = 0, ''
     for i, pg in enumerate(w.pages[:8]):
-        base = os.path.join(tmp, f'p{i}')
-        subprocess.run(['pdftoppm', '-r', '120', '-png', '-singlefile', '-f', str(i + 1), '-l', str(i + 1), arq, base],
-                       capture_output=True)
-        png = base + '.png'
-        if not os.path.exists(png):
+        rot, png = 0, None
+        for dpi in (150, 220):   # se não der para ler a orientação em 150 dpi, tenta com mais detalhe
+            base = os.path.join(tmp, f'p{i}_{dpi}')
+            subprocess.run(['pdftoppm', '-r', str(dpi), '-png', '-singlefile', '-f', str(i + 1), '-l', str(i + 1), arq, base],
+                           capture_output=True)
+            if os.path.exists(base + '.png'):
+                png = base + '.png'; rot = osd(png)
+                if rot or osd_ok(png):
+                    break
+        if not png:
             continue
-        rot = osd(png)
         if rot:
             pg.rotate(rot); mudou += 1
         if quer_texto and i == 0:
