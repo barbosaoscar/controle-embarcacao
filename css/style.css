@@ -257,3 +257,6 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .pend .pill{font-size:11px;padding:3px 9px;white-space:nowrap}
 .pill.ass{background:#EFE7FB;color:#5B2E9E;border:0;font:inherit;font-size:11px;font-weight:600;cursor:pointer}
 .b .pill.ass{display:inline-block;margin-top:4px;padding:3px 9px;border-radius:999px}
+.janela-fundo{position:fixed;inset:0;z-index:150;background:rgba(10,20,35,.45);display:flex;align-items:center;justify-content:center;padding:20px}
+.janela{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:380px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.janela input{width:100%}

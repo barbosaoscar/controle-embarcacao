@@ -18,7 +18,7 @@ const S = { papel: null, cfg: {}, ajustes: [], feitos: new Set(), trip: [], cert
 
 // ---------- utilidades ----------
 queueMicrotask(() => T.initTempo({ app: $app }));
-const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); };
+const recarregarCfg = async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); R.definirProximas(S.cfg.periodicas); };
 queueMicrotask(() => AS.initAssinaturas({ sb, esc, toast }));
 queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
 queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
@@ -75,6 +75,7 @@ async function carregarBase() {
       sb.from('rotinas_feitas').select('rotina_id,data_ref').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
     ]);
     S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
+    R.definirProximas(S.cfg.periodicas);
     S.ajustes = emb.data || [];
     S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
   }
@@ -248,7 +249,39 @@ function ocorrenciasRelevantes() {
   R.aplicarFeitos(occ, S.feitos);
   return { atual, occ };
 }
+// pequena janela para escolher uma data (devolve 'AAAA-MM-DD' ou null)
+function pedirData(titulo, texto, padrao) {
+  return new Promise(ok => {
+    const ov = document.createElement('div'); ov.className = 'janela-fundo';
+    ov.innerHTML = `<div class="janela"><div style="font-weight:700;font-size:16px">${esc(titulo)}</div><div class="muted" style="margin:4px 0 10px">${esc(texto)}</div>
+      <input type="date" id="jd-data" value="${padrao}"><div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:2" id="jd-ok">Salvar</button><button class="btn ghost" style="flex:1" id="jd-x">Cancelar</button></div></div>`;
+    document.body.appendChild(ov);
+    const fim = v => { ov.remove(); ok(v); };
+    ov.querySelector('#jd-x').onclick = () => fim(null);
+    ov.onclick = e => { if (e.target === ov) fim(null); };
+    ov.querySelector('#jd-ok').onclick = () => fim(ov.querySelector('#jd-data').value || null);
+  });
+}
+async function salvarProxima(id, iso) {
+  const p = { ...(S.cfg.periodicas || {}), [id]: iso };
+  const { error } = await sb.from('config').upsert({ chave: 'periodicas', valor: p });
+  if (error) { toast('Não salvou: ' + error.message); return false; }
+  S.cfg.periodicas = p; R.definirProximas(p); return true;
+}
+// rotina periódica: marcar feito pergunta o dia em que foi feita e já agenda a próxima
+async function marcarPeriodica(o) {
+  const feito = await pedirData(o.titulo, 'Em que dia foi feita? A próxima é contada a partir dela.', R.iso(R.hoje()));
+  if (!feito) return;
+  const prox = R.iso(R.addMeses(R.d(feito), o.meses));
+  await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito });   // histórico
+  if (await salvarProxima(o.id, prox)) { toast(`Feito em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(); }
+}
+async function alterarData(o) {
+  const nova = await pedirData(o.titulo, 'Nova data prevista para esta rotina:', R.iso(o.data));
+  if (nova && await salvarProxima(o.id, nova)) { toast('Data alterada para ' + R.br(R.d(nova))); rotear(); }
+}
 async function marcar(o, el) {
+  if (o.periodica) return marcarPeriodica(o);
   const dt = R.iso(o.data);
   if (S.feitos.has(o.chave)) {
     await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
@@ -263,14 +296,15 @@ async function marcar(o, el) {
 function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
   const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
-  const extra = [o.codigo, o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
+  const extra = [o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
+  const link = o.periodica ? `<button class="link" data-altdata="${esc(o.chave)}">alterar data</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
 function ligarChecks(occ) {
   $app.querySelectorAll('.chk[data-k]').forEach(b => b.onclick = () => marcar(occ.find(o => o.chave === b.dataset.k), b));
+  $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => alterarData(occ.find(o => o.chave === b.dataset.altdata)));
 }
 async function telaInicio() {
   const { atual, occ } = ocorrenciasRelevantes();
@@ -354,8 +388,11 @@ function telaRotinas() {
     const turmaA = mes && S.feitos.has('turmaA-bram@' + mes);
     const btn = mes ? `<button class="link" style="font-size:11px;padding:0" data-turmaa="${mes}">${turmaA ? 'Desfazer Turma A' : 'Este mês é da Turma A'}</button>` : '';
     return `<div class="cap" style="display:flex;justify-content:space-between;align-items:center"><span>${esc(nome.toUpperCase())}</span>${btn}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`;
-  }).join('')}<div style="height:16px"></div></div>`;
+  }).join('')}
+  <div class="cap">PRÓXIMAS DATAS DAS PERIÓDICAS</div><div class="card" style="margin-top:0">${R.ROTINAS.filter(r => r.tipo === 'periodica').map(r => { const dt = R.proximaDe(r); return `<div class="item"><div class="tx"><div class="a">${esc(r.titulo)}</div><div class="b ${dt < h ? 'late-t' : ''}">próxima ${R.SEMANA[dt.getDay()]} ${R.br(dt)}</div></div><button class="link" data-altper="${r.id}">alterar data</button></div>`; }).join('')}</div>
+  <div style="height:16px"></div></div>`;
   ligarChecks(occ);
+  $app.querySelectorAll('[data-altper]').forEach(b => b.onclick = () => { const r = R.ROTINAS.find(x => x.id === b.dataset.altper); alterarData({ ...r, data: R.proximaDe(r) }); });
   $app.querySelectorAll('[data-turmaa]').forEach(b => b.onclick = async () => {
     const mes = b.dataset.turmaa, k = 'turmaA-bram@' + mes;
     if (S.feitos.has(k)) { await sb.from('rotinas_feitas').delete().eq('rotina_id', 'turmaA-bram').eq('data_ref', mes); S.feitos.delete(k); }
@@ -955,7 +992,7 @@ async function telaAjustes() {
 async function marcarPassadas() {
   const { occ } = ocorrenciasRelevantes();
   const h = R.hoje();
-  const linhas = occ.filter(o => o.data < h && !o.feito).map(o => ({ rotina_id: o.id, data_ref: R.iso(o.data) }));
+  const linhas = occ.filter(o => o.data < h && !o.feito && !o.periodica).map(o => ({ rotina_id: o.id, data_ref: R.iso(o.data) }));
   if (!linhas.length) return 0;
   const { error } = await sb.from('rotinas_feitas').upsert(linhas, { onConflict: 'rotina_id,data_ref' });
   if (error) throw error;
@@ -1020,7 +1057,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '58 · 09/12';
+const VERSAO_APP = '59 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

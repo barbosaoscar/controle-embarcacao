@@ -14,6 +14,11 @@ export function br(dt, ano = true) {
   return ano ? s + '/' + dt.getFullYear() : s;
 }
 export function addDias(dt, n) { const x = new Date(dt); x.setDate(x.getDate() + n); return x; }
+export function addMeses(dt, n) { const x = new Date(dt), dia = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + n); x.setDate(Math.min(dia, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); return x; }
+// próxima data de cada rotina periódica (config "periodicas": { id: 'AAAA-MM-DD' }); sem registro, vale a data-base
+let PROXIMAS = {};
+export function definirProximas(o) { PROXIMAS = o || {}; }
+export const proximaDe = r => d(PROXIMAS[r.id] || r.base);
 export function hoje() { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); }
 export function difDias(a, b) { return Math.round((d(iso(b)) - d(iso(a))) / DIA); }
 export const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -123,8 +128,10 @@ export const ROTINAS = [
   { id: 'enfermaria', titulo: 'Enfermaria (conferência + Fluig)', tipo: 'algum' },
   { id: 'manut-mnc', titulo: 'Verificar manutenções para os MNC', tipo: 'algum' },
   // Periódicas com data
-  { id: 'fit-test', titulo: 'Fit Test (anual)', tipo: 'data', data: '2027-05-08' },
-  { id: 'lub-guindastes', titulo: 'Lubrificação dos guindastes (semestral)', tipo: 'data', data: '2026-11-25' },
+  // Periódicas: a próxima data conta a partir do dia em que foi feita (Ajustável no próprio item: "alterar data")
+  { id: 'fit-test', titulo: 'Fit Test (anual)', tipo: 'periodica', meses: 12, base: '2027-05-08' },
+  { id: 'lub-cabos', titulo: 'Lubrificação dos cabos de aço (semestral)', tipo: 'periodica', meses: 6, base: '2026-11-25' },
+  { id: 'lub-graxeiras', titulo: 'Lubrificação das graxeiras (mensal)', tipo: 'periodica', meses: 1, base: '2026-12-09' },
 ];
 
 // Gera as ocorrências de rotinas para um embarque
@@ -157,6 +164,7 @@ export function ocorrencias(e) {
       case 'fim': push(r, vespera); break;
       case 'algum': push(r, vespera, { grupo: 'Algum dia do embarque' }); break;
       case 'data': { const dt = d(r.data); if (dt >= addDias(e.inicio, -1) && dt <= e.fim) push(r, dt); break; }
+      case 'periodica': { const dt = proximaDe(r); if (dt <= e.fim) push(r, dt, { periodica: true, grupo: 'Periódicas' }); break; }   // atrasada continua aparecendo
     }
   }
   return occ.sort((a, b) => a.data - b.data);
