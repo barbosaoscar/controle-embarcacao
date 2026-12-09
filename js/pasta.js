@@ -12,7 +12,7 @@ export async function qrSvg(texto, cel = 5) {
   return qr.createSvgTag({ cellSize: cel, margin: 2, scalable: true });
 }
 const novoToken = () => { const b = crypto.getRandomValues(new Uint8Array(24)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
-export const urlPasta = token => `${location.origin}${location.pathname}#meu/${token}`;
+export const urlPasta = token => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}pasta.html?t=${encodeURIComponent(token)}`;
 
 // Link atual do tripulante (cria se ainda não tiver). novo=true invalida o anterior.
 export async function obterLink(tripId, novo = false) {
@@ -130,7 +130,7 @@ export async function telaPasta(token, pin = null) {
   app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t2">Stim Star Brasil · somente leitura</div><div class="t1" style="margin-top:4px">${esc(TC.nomeCurto(t))}</div>
     <div class="t2">${esc(t.nome)} · ${itens.length} documento(s)${d.liberado ? ' · pessoais liberados' : ''}</div>
     ${itens.length ? '<div style="margin-top:12px"><button class="btn sm" style="background:#fff;color:var(--navy)" id="pz-zip">Baixar tudo (.zip)</button></div>' : ''}<div id="pz-log" class="t2" style="margin-top:6px"></div></header>
-  ${Object.entries(grupos).map(([g, xs]) => `<div class="cap">${esc(g)}</div><div class="card">${xs.map(x => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(limpaTit(x))}</div></div>${x.st.txt ? `<span class="pill ${x.st.cls}">${esc(x.st.txt)}</span>` : ''}<button class="link" data-ver="${esc(x.a.caminho)}" style="font-size:18px;padding:0 6px" title="Ver">📄</button></div>`).join('')}</div>`).join('') || '<div class="vazio">Nenhum documento guardado ainda.</div>'}
+  ${Object.entries(grupos).map(([g, xs]) => `<div class="cap">${esc(g.replace(/^[A-Z]\) /, ""))}</div><div class="card">${xs.map(x => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(limpaTit(x))}</div></div>${x.st.txt ? `<span class="pill ${x.st.cls}">${esc(x.st.txt)}</span>` : ''}<button class="link" data-ver="${esc(x.a.caminho)}" style="font-size:18px;padding:0 6px" title="Ver">📄</button></div>`).join('')}</div>`).join('') || '<div class="vazio">Nenhum documento guardado ainda.</div>'}
   ${semArq.length ? `<div class="cap">Registrados sem PDF guardado (${semArq.length})</div><div class="card">${semArq.map(c => { const s = status(c, d.colunas.find(k => k.coluna === c.coluna), d.certificados); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(c.certificado)}</div></div>${s.txt ? `<span class="pill ${s.cls}">${esc(s.txt)}</span>` : ''}</div>`; }).join('')}</div>` : ''}
   ${cadeado}
   <div class="muted" style="padding:10px 18px">Toque no 📄 para ver, baixar ou enviar (WhatsApp, e-mail). Os links valem por 1 hora: se algo não abrir, atualize a página. Para corrigir ou incluir um documento, fale com o Imediato.</div>

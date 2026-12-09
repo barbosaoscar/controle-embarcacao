@@ -1,5 +1,5 @@
-const CACHE = 'cmr-v52';
-const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/rotinas.js', 'js/tempo.js', 'js/servicos.js', 'js/navio.js', 'js/manuais.js', 'js/tripcerts.js', 'js/capa.js', 'js/pasta.js', 'js/assinaturas.js', 'js/encerrar.js', 'js/scanner.js', 'js/config.js', 'manifest.webmanifest',
+const CACHE = 'cmr-v53';
+const SHELL = ['./', 'index.html', 'pasta.html', 'css/style.css', 'js/app.js', 'js/rotinas.js', 'js/tempo.js', 'js/servicos.js', 'js/navio.js', 'js/manuais.js', 'js/tripcerts.js', 'js/capa.js', 'js/pasta.js', 'js/assinaturas.js', 'js/encerrar.js', 'js/scanner.js', 'js/config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo_chief_mate.png', 'icons/logo_controle.png', 'manifest-bordo.webmanifest', 'icons/bordo-192.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
@@ -8,7 +8,8 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
   // rede primeiro (pega atualizações), cache se estiver offline
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(cc => cc.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
+  // no-cache: sempre confere com o servidor se o arquivo mudou (o iPhone segurava a versão antiga por até 10 min)
+  e.respondWith(fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { const c = r.clone(); caches.open(CACHE).then(cc => cc.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
 });
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch { d = { title: 'Chief Mate Routine', body: e.data ? e.data.text() : '' }; }

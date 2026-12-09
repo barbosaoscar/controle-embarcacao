@@ -140,7 +140,8 @@ function desenharNav(rota) {
 async function rotear() {
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
-  if (rota === 'meu') { desenharNav(null); marcaPasta(arg); return PZ.telaPasta(arg); }   // pasta pessoal pelo QR: sem login
+  if (PAGINA_PASTA) return;
+  if (rota === 'meu') { location.replace('pasta.html?t=' + encodeURIComponent(arg)); return; }   // link antigo da pasta: página própria
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') {
@@ -954,14 +955,27 @@ async function ativarPush() {
 }
 
 // ---------- início ----------
+// pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
+const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
+const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
 async function iniciar() {
+  if (PAGINA_PASTA) { await null; desenharNav(null); try { localStorage.setItem('cmr_pasta', tokenPasta()); } catch { } return PZ.telaPasta(tokenPasta()); }
   await carregarBase();
   // atalho antigo da pasta pessoal que abre na raiz: sem login, volta para a pasta guardada neste celular
   let pasta = null; try { pasta = localStorage.getItem('cmr_pasta'); } catch { }
   const atalho = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  if (!S.papel && !location.hash && atalho && pasta) { location.hash = '#meu/' + encodeURIComponent(pasta); return; }
+  if (!S.papel && !location.hash && atalho && pasta) { location.replace('pasta.html?t=' + encodeURIComponent(pasta)); return; }
   rotear();
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator) {
+  // versão nova publicada: aparece um aviso para recarregar (não recarrega sozinho para não perder o que está sendo preenchido)
+  const tinha = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!tinha || document.getElementById('nova-versao')) return;
+    const b = document.createElement('button'); b.id = 'nova-versao'; b.className = 'nova-versao'; b.textContent = '↻ Versão nova do app · toque para atualizar';
+    b.onclick = () => location.reload(); document.body.appendChild(b);
+  });
+  navigator.serviceWorker.register('sw.js').then(r => { r.update(); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); }); }).catch(() => { });
+}
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.papel = null; } });
 iniciar();

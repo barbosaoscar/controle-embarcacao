@@ -251,3 +251,4 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .sc-pag img{width:100%;max-width:700px;margin:0 auto;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 .sc-ac{display:flex;align-items:center;gap:6px;color:#D5DAE0;font-size:13px}
 .sc-rodape{display:flex;padding:10px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));background:#1A2638}
+.nova-versao{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:200;background:var(--navy);color:#fff;border:0;border-radius:22px;padding:10px 16px;font:600 13px Inter,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3)}
