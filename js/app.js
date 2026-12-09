@@ -72,12 +72,13 @@ async function carregarBase() {
     const [cfg, emb, feitos] = await Promise.all([
       sb.from('config').select('*'),
       sb.from('embarques').select('*').order('inicio'),
-      sb.from('rotinas_feitas').select('rotina_id,data_ref').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
+      sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
     ]);
     S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
     R.definirProximas(S.cfg.periodicas);
     S.ajustes = emb.data || [];
     S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
+    S.feitoEm = Object.fromEntries((feitos.data || []).filter(f => f.feito_em).map(f => [f.rotina_id + '@' + f.data_ref, f.feito_em]));
   }
 }
 // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas
@@ -278,8 +279,18 @@ async function marcarPeriodica(o, padrao) {
 }
 const ultimaFeita = r => R.addMeses(R.proximaDe(r), -r.meses);
 const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
+// formulário mensal: ao marcar feito, pergunta o dia em que foi realizado (vai para o formulário)
+async function marcarMensal(o, padrao) {
+  const feito = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje()));
+  if (!feito) return;
+  const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: R.iso(o.data), feito_em: feito }, { onConflict: 'rotina_id,data_ref' });
+  if (error) return toast('Não consegui salvar: ' + error.message);
+  S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito;
+  toast('Realizado em ' + R.br(R.d(feito))); rotear();
+}
 async function marcar(o, el) {
   if (o.periodica) return marcarPeriodica(o);
+  if (o.mensal && !o.turmaA && !S.feitos.has(o.chave)) return marcarMensal(o);
   const dt = R.iso(o.data);
   if (S.feitos.has(o.chave)) {
     await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
@@ -293,16 +304,16 @@ async function marcar(o, el) {
 }
 function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
-  const quando = R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
+  const quando = o.feito && S.feitoEm?.[o.chave] ? 'realizado em ' + R.br(R.d(S.feitoEm[o.chave]), false) : R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
   const extra = [o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.periodica ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
+  const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
 function ligarChecks(occ) {
   $app.querySelectorAll('.chk[data-k]').forEach(b => b.onclick = () => marcar(occ.find(o => o.chave === b.dataset.k), b));
-  $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => alterarData(occ.find(o => o.chave === b.dataset.altdata)));
+  $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => { const o = occ.find(x => x.chave === b.dataset.altdata); return o.periodica ? alterarData(o) : marcarMensal(o, S.feitoEm?.[o.chave]); });
 }
 async function telaInicio() {
   const { atual, occ } = ocorrenciasRelevantes();
@@ -379,7 +390,7 @@ function telaRotinas() {
   const h = R.hoje();
   if (!atual) return;
   const grupos = {};
-  for (const o of occ) { const g = o.mensal ? (o.cat || 'Mensal BRAM') + ' · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
+  for (const o of occ) { const g = o.mensal ? 'Formulários mensais · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Rotinas do embarque</div><div class="t2">${R.br(atual.inicio)} a ${R.br(atual.fim)}</div></header>
   ${Object.entries(grupos).map(([g, os]) => {
     const [nome, mes] = g.split('|');
@@ -1055,7 +1066,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '63 · 09/12';
+const VERSAO_APP = '64 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

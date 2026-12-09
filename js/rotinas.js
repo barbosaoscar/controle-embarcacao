@@ -98,16 +98,16 @@ export const ROTINAS = [
   { id: 'balanco', titulo: 'Balanço Hídrico (Drive) – até dia 03', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
   { id: 'ibama', titulo: 'IBAMA (Drive) – até dia 03', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
   { id: 'odm', titulo: 'Controle Mensal ODM (Unisea)', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
-  // Mensal BRAM
-  { id: 'bram-epi', titulo: 'Inspeção Mensal de EPI', tipo: 'mensal_bram' },
-  { id: 'bram-cabo-guindaste', titulo: 'Formulário mensal – Cabo de Aço do Guindaste (1274)', codigo: '1274', tipo: 'mensal_bram', cat: 'Formulários mensais' },
-  { id: 'bram-cabo-turco', titulo: 'Formulário mensal – Cabo de Aço do Turco do Bote (1274)', codigo: '1274', tipo: 'mensal_bram', cat: 'Formulários mensais' },
-  { id: 'bram-inv-ferramentas', titulo: 'Inventário de Ferramentas Manuais', tipo: 'mensal_bram' },
-  { id: 'bram-ferramentas', titulo: 'Verificação Mensal de Ferramentas e Equip. Manuais', tipo: 'mensal_bram' },
-  { id: 'bram-amarracao', titulo: 'Cabos de Amarração e Reboque de Emergência', tipo: 'mensal_bram' },
-  { id: 'bram-queda', titulo: 'Inspeção de Queda de Objetos', tipo: 'mensal_bram' },
-  { id: 'bram-quimicos', titulo: 'Inventário de Produtos Químicos', tipo: 'mensal_bram' },
-  { id: 'bram-tintas', titulo: 'Inventário do Paiol de Tintas', tipo: 'mensal_bram' },
+  // Formulários mensais (BRAM): o dia em que foi realizado fica guardado (vai para o formulário e a passagem de serviço)
+  { id: 'bram-epi', titulo: 'Formulário mensal – Inspeção Mensal de EPI', tipo: 'mensal_bram' },
+  { id: 'bram-cabo-guindaste', titulo: 'Formulário mensal – Cabo de Aço do Guindaste (1274)', codigo: '1274', tipo: 'mensal_bram' },
+  { id: 'bram-cabo-turco', titulo: 'Formulário mensal – Cabo de Aço do Turco do Bote (1274)', codigo: '1274', tipo: 'mensal_bram' },
+  { id: 'bram-inv-ferramentas', titulo: 'Formulário mensal – Inventário de Ferramentas Manuais', tipo: 'mensal_bram' },
+  { id: 'bram-ferramentas', titulo: 'Formulário mensal – Verificação Mensal de Ferramentas e Equip. Manuais', tipo: 'mensal_bram' },
+  { id: 'bram-amarracao', titulo: 'Formulário mensal – Cabos de Amarração e Reboque de Emergência', tipo: 'mensal_bram' },
+  { id: 'bram-queda', titulo: 'Formulário mensal – Inspeção de Queda de Objetos', tipo: 'mensal_bram' },
+  { id: 'bram-quimicos', titulo: 'Formulário mensal – Inventário de Produtos Químicos', tipo: 'mensal_bram' },
+  { id: 'bram-tintas', titulo: 'Formulário mensal – Inventário do Paiol de Tintas', tipo: 'mensal_bram' },
   // Final do embarque (véspera do desembarque)
   { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'tbt-embarque', titulo: 'TBT novos procedimentos do embarque', tipo: 'fim', grupo: 'Final do embarque' },
@@ -157,7 +157,7 @@ export function ocorrencias(e) {
           const [y, mo] = m.split('-').map(Number);
           const ultimo = new Date(y, mo + 1, 0);
           const prazo = ultimo < e.fim ? ultimo : vespera;
-          push(r, prazo, { mensal: MESES[mo], grupo: r.cat || 'Mensal BRAM' });
+          push(r, prazo, { mensal: MESES[mo], grupo: 'Formulários mensais' });
         }
         break;
       }
