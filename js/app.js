@@ -834,6 +834,7 @@ function telaMais() {
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque', '#encerrar'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
+  <div class="muted" style="text-align:center;padding:14px">Versão do app: ${VERSAO_APP}</div>
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-soon]').forEach(a => { if (a.dataset.soon) a.onclick = () => toast(a.dataset.soon + ': chega nas próximas versões'); });
 }
@@ -955,6 +956,8 @@ async function ativarPush() {
 }
 
 // ---------- início ----------
+// muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
+const VERSAO_APP = '54 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
