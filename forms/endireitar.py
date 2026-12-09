@@ -110,7 +110,7 @@ def tratar_img(dados, tmp, quer_texto, ext):
 
 def reclassificar():
     """Relê só o texto dos avulsos atuais e refaz a seção (sem mexer no arquivo)."""
-    linhas = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,secao&coluna=eq.EXTRA&atual=eq.true&order=id&limit=2000',
+    linhas = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,secao&coluna=eq.EXTRA&atual=eq.true&secao_fixa=eq.false&order=id&limit=2000',
                           headers=H, timeout=60).json()
     cont = {}; erro = 0
     for l in linhas:

@@ -570,6 +570,7 @@ async function telaTripulante(id) {
   const antigas = vers.filter(v => !v.atual);
   const vistos = new Set();
   const outros = vers.filter(v => v.atual && v.coluna === 'EXTRA').filter(v => { const k = (v.nome_original || '').toLowerCase().replace(/\s*\(\d+\)\s*$/, ''); if (vistos.has(k)) return false; vistos.add(k); return true; });
+  const ED = {};   // cartões de edição abertos pelo ⋯
   const podeApagar = S.papel === 'admin' || t.id !== 'oscar-barbosa-dos-santos-neto';
   const nPdf = vers.filter(v => v.atual).length;
   $app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#certificados">‹ Voltar</a>
@@ -583,18 +584,31 @@ async function telaTripulante(id) {
     const adm = S.papel === 'admin';
     // pendência de assinatura: o admin toca na marca quando chegar a versão assinada (ou envia o PDF novo, que já substitui)
     const marcaAss = v => `<div class="b"><${adm ? `button class="pill ass" data-assok="${v.id}" title="Toque quando estiver assinado"` : 'span class="pill ass"'}>✍️ pendente: sem assinatura</${adm ? 'button' : 'span'}></div>`;
+    // ⋯ abre o cartão inteiro do certificado: trocar o tipo (e com ele a categoria), datas, número, assinatura, acompanhar, excluir
+    const editor = (k, o) => {
+      ED[k] = o;
+      const { c, col, v } = o, ext = !col;
+      const indet = /indeter/i.test(c?.valor || ''), validade = c?.validade || v?.validade || '';
+      const ck = (nome, on, txt) => `<label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" name="${nome}" ${on ? 'checked' : ''} style="width:auto;height:auto"> ${txt}</label>`;
+      const cats = [['', `Automática (${ext ? (SECOES.find(x => x.id === secaoAvulso({ ...v, secao_fixa: false }))?.titulo || 'Documentos pessoais') : ''})`], ...SECOES.map(x => [x.id, x.titulo]), ['pes', 'Documentos pessoais']];
+      return `<div class="acoes ed" id="ac-${k}" hidden><div class="form" style="padding:4px 0 0">
+        <label>Certificado</label><select name="col">${TC.opcoesCol(ext ? 'EXTRA' : col.coluna)}</select>
+        <div data-so-extra ${ext ? '' : 'hidden'}><label>Nome do documento</label><input name="titulo" value="${esc(ext ? TC.tituloLimpo(v, t) : (col.certificado || ''))}">
+          <label>Categoria na pasta</label><select name="secao">${cats.map(([id, tt]) => `<option value="${id}" ${v?.secao_fixa && v.secao === id ? 'selected' : ''}>${esc(tt)}</option>`).join('')}</select></div>
+        <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Emissão</label><input type="date" name="emissao" value="${v?.emissao || ''}"></div>
+        <div style="flex:1;min-width:0"><label>Validade</label><input type="date" name="validade" value="${validade}" ${indet ? 'disabled' : ''}></div></div>
+        ${ck('indet', indet, 'Validade indeterminada')}
+        <label>Número</label><input name="numero" value="${esc(v?.numero || '')}">
+        ${v ? ck('semass', v.sem_assinatura, '✍️ Sem assinatura (pendência)') : ''}
+        ${ck('ignorar', c?.ignorar, '🔕 Não acompanhar renovação')}
+        <div style="display:flex;gap:8px;margin-top:4px"><button class="btn sm" style="flex:2" data-edsalvar="${k}">Salvar alterações</button>
+        <button class="btn sm ghost" style="flex:1;color:var(--red2)" ${ext ? `data-apagar="${v.id}"` : `data-exc="${esc(col.coluna)}"`}>🗑 Excluir</button></div></div></div>`;
+    };
     const item = ({ col, c }, pes) => {
       const s = situacao(c, col), k = esc(col.coluna);
       const pdf = c.arquivo ? `<button class="link" data-pdf="${esc(c.arquivo)}" data-nome="${esc(col.certificado)}" style="font-size:18px;padding:0 6px" title="Abrir PDF">📄</button>` : '';
-      const acoes = adm ? `<div class="acoes" id="ac-${k}" hidden>
-        <button class="btn sm ghost" data-ign="${k}">${c.ignorar ? '🔔 Voltar a acompanhar' : '🔕 Não acompanhar renovação'}</button>
-        <button class="btn sm ghost" data-cor="${k}">✏️ Corrigir validade</button>
-        <button class="btn sm ghost" data-exc="${k}" style="color:var(--red2)">🗑 Excluir</button>
-        <div class="form" id="cf-${k}" hidden style="padding:8px 0 0">
-          <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1"><label>Validade</label><input type="date" id="cv-${k}" value="${c.validade || ''}"></div>
-          <label style="display:flex;gap:6px;align-items:center;font-weight:500;padding-bottom:10px"><input type="checkbox" id="ci-${k}" style="width:auto;height:auto" ${/indeter/i.test(c.valor || '') ? 'checked' : ''}> Indeterminada</label></div>
-          <button class="btn sm" data-cors="${k}">Salvar correção</button></div></div>` : '';
-      const va = vers.find(v => v.atual && v.caminho === c.arquivo);
+      const va = vers.find(v => v.atual && v.caminho === c.arquivo) || (c.arquivo ? null : vers.find(v => v.atual && v.coluna === col.coluna));
+      const acoes = adm ? editor(k, { c, col, v: va }) : '';
       return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(va || { coluna: col.coluna, caminho: '', nome_original: '' }, t, col))}</div>${c.arquivo ? '' : '<div class="b"><span class="sem-pdf">sem PDF</span></div>'}${va?.sem_assinatura ? marcaAss(va) : ''}</div>${pdf}<span class="pill ${pes && (s.cls === 'v' || s.cls === 'a') ? 'p' : s.cls || 'n'}">${esc(s.txt)}</span>${adm ? `<button class="link mais-ac" data-menu="${k}" title="Opções">⋯</button>` : ''}</div>${acoes}`;
     };
     const hojeIso = R.iso(R.hoje());
@@ -602,7 +616,7 @@ async function telaTripulante(id) {
     // Oscar: vencidos e versões antigas descem para "Vencidos ou desatualizados", na mesma ordem das seções
     const vencLinha = x => ehOscar && situacao(x.c, x.col).cls === 'v';
     const vencAv = v => ehOscar && v.validade && v.validade < hojeIso;
-    const linhaOutro = v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, null))}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}${v.sem_assinatura ? marcaAss(v) : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button>${podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>`;
+    const linhaOutro = v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, null))}</div>${v.validade ? `<div class="b">validade ${R.br(R.d(v.validade))}</div>` : ''}${v.sem_assinatura ? marcaAss(v) : ''}</div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button>${adm ? `<button class="link mais-ac" data-menu="a${v.id}" title="Editar">⋯</button>` : podeApagar ? `<button class="link" data-apagar="${v.id}" style="font-size:16px;padding:0 4px;color:#B0B8C3" title="Apagar">🗑</button>` : ''}</div>${adm ? editor('a' + v.id, { c: null, col: null, v }) : ''}`;
     const linhaAntiga = v => { const col = S.cols.find(c => c.coluna === v.coluna); return `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, col))}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · versão anterior</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`; };
     const montar = (lin, avs, ant = []) => SECOES.map(sec => ({ ...sec,
         itens: lin.filter(x => secaoDe(x.col) === sec.id),
@@ -632,22 +646,44 @@ async function telaTripulante(id) {
   // ⋯ de cada certificado: não acompanhar, corrigir validade, excluir
   const certDe = k => S.cert.find(c => c.tripulante_id === id && c.coluna === k);
   $app.querySelectorAll('[data-menu]').forEach(b => b.onclick = () => { const el = document.getElementById('ac-' + b.dataset.menu); el.hidden = !el.hidden; });
-  $app.querySelectorAll('[data-ign]').forEach(b => b.onclick = async () => {
-    const c = certDe(b.dataset.ign);
-    const { error } = await sb.from('certificados').update({ ignorar: !c.ignorar }).eq('tripulante_id', id).eq('coluna', c.coluna);
-    if (error) return toast(error.message);
-    toast(c.ignorar ? 'Volta a ser acompanhado' : 'Não vai mais cobrar renovação deste'); await carregarCert(); telaTripulante(id);
+  $app.querySelectorAll('.acoes.ed').forEach(box => {
+    const sel = box.querySelector('[name=col]'), ind = box.querySelector('[name=indet]'), val = box.querySelector('[name=validade]');
+    sel.onchange = () => { box.querySelector('[data-so-extra]').hidden = sel.value !== 'EXTRA'; };
+    ind.onchange = () => { val.disabled = ind.checked; };
   });
-  $app.querySelectorAll('[data-cor]').forEach(b => b.onclick = () => { const f = document.getElementById('cf-' + b.dataset.cor); f.hidden = !f.hidden; });
-  $app.querySelectorAll('[data-cors]').forEach(b => b.onclick = async () => {
-    const k = b.dataset.cors, c = certDe(k);
-    const indet = document.getElementById('ci-' + k).checked, val = document.getElementById('cv-' + k).value;
-    if (!indet && !val) return toast('Informe a validade ou marque indeterminada');
-    const dados = indet ? { valor: 'Indeterminado', validade: null } : { valor: R.br(R.d(val)), validade: val };
-    const { error } = await sb.from('certificados').update(dados).eq('tripulante_id', id).eq('coluna', k);
-    if (error) return toast(error.message);
-    await sb.from('cert_arquivos').update({ validade: dados.validade }).eq('tripulante_id', id).eq('coluna', k).eq('atual', true);
-    toast('Corrigido'); await carregarCert(); telaTripulante(id);
+  $app.querySelectorAll('[data-edsalvar]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.edsalvar, { c, col, v } = ED[k], box = document.getElementById('ac-' + k);
+    const g = n => box.querySelector(`[name=${n}]`), ch = n => !!g(n)?.checked;
+    const de = col ? col.coluna : 'EXTRA', para = g('col').value;
+    if (!para) return toast('Escolha o certificado');
+    const f = { emissao: g('emissao').value || null, indet: ch('indet'), validade: ch('indet') ? null : (g('validade').value || null), numero: g('numero').value.trim() || null, semass: ch('semass'), ignorar: ch('ignorar'), titulo: g('titulo').value.trim(), secao: g('secao').value };
+    if (para === 'EXTRA' && !f.titulo) return toast('Escreva o nome do documento');
+    if (para === 'EXTRA' && !v) return toast('Este certificado não tem PDF: não dá para virar “Outro documento”');
+    b.disabled = true; b.textContent = 'Salvando…';
+    try {
+      const ok = r => { if (r.error) throw r.error; return r; };
+      const arqs = v ? (de === 'EXTRA' ? [v] : vers.filter(x => x.atual && x.coluna === de)) : [];
+      const dadosArq = { emissao: f.emissao, validade: f.validade, numero: f.numero, ...(v ? { sem_assinatura: f.semass } : {}) };
+      if (para === 'EXTRA') {
+        dadosArq.coluna = 'EXTRA'; dadosArq.nome_original = f.titulo;
+        dadosArq.secao = f.secao || (de === 'EXTRA' ? v.secao : null); dadosArq.secao_fixa = !!f.secao;
+      } else {
+        const cy = S.cols.find(x => x.coluna === para);
+        if (para !== de) {
+          // o PDF muda de tipo: o que já existia no tipo novo vira versão anterior
+          ok(await sb.from('cert_arquivos').update({ atual: false }).eq('tripulante_id', id).eq('coluna', para).eq('atual', true));
+          dadosArq.coluna = para; dadosArq.secao = null; dadosArq.secao_fixa = false;
+        }
+        const dataValor = cy.sem_validade ? (f.emissao || f.validade) : f.validade;
+        const valor = f.indet ? 'Indeterminado' : dataValor ? R.br(R.d(dataValor)) : '-';
+        const arquivo = v ? v.caminho : (c?.arquivo || null);
+        ok(await sb.from('certificados').upsert({ tripulante_id: id, coluna: para, grupo: cy.grupo, certificado: cy.certificado, valor, validade: f.indet || cy.sem_validade ? null : f.validade, arquivo, ignorar: f.ignorar, atualizado_em: new Date().toISOString() }, { onConflict: 'tripulante_id,coluna' }));
+      }
+      if (arqs.length) ok(await sb.from('cert_arquivos').update(dadosArq).in('id', arqs.map(x => x.id)));
+      if (de !== 'EXTRA' && para !== de) ok(await sb.from('certificados').delete().eq('tripulante_id', id).eq('coluna', de));   // sai do tipo antigo
+      toast(para !== de ? 'Salvo e movido para o tipo novo' : 'Alterações salvas');
+      await carregarCert(); telaTripulante(id);
+    } catch (e) { toast('Não salvou: ' + (e.message || e)); b.disabled = false; b.textContent = 'Salvar alterações'; }
   });
   $app.querySelectorAll('[data-exc]').forEach(b => b.onclick = async () => {
     const k = b.dataset.exc, c = certDe(k), col = S.cols.find(x => x.coluna === k);
@@ -968,7 +1004,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '55 · 09/12';
+const VERSAO_APP = '56 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

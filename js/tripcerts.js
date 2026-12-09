@@ -97,7 +97,7 @@ export function htmlDrop(preTrip) {
 function opcoesTrip(sel) {
   return `<option value="">— escolha o tripulante —</option>` + C.S.trip.map(t => `<option value="${C.esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${C.esc(t.cargo)} ${C.esc(t.nome)}</option>`).join('');
 }
-function opcoesCol(sel) {
+export function opcoesCol(sel) {
   const grupos = {};
   colsValidas().forEach(c => (grupos[c.grupo || 'Outros'] ||= []).push(c));
   return `<option value="">— escolha o certificado —</option>` + Object.entries(grupos).map(([g, cs]) => `<optgroup label="${C.esc(/1031/.test(g) ? 'Documentos Marinha' : g)}">${cs.map(c => `<option value="${c.coluna}" ${c.coluna === sel ? 'selected' : ''}>${C.esc(c.certificado)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Fora da planilha"><option value="EXTRA" ${sel === 'EXTRA' ? 'selected' : ''}>Outro documento (vai para “Outros documentos”)</option></optgroup>`;
@@ -541,6 +541,7 @@ export function secaoDe(col) {
 }
 // documento avulso ("Outros"): pelo nome e pelo que a leitura do texto marcou (v.secao)
 export function secaoAvulso(v) {
+  if (v.secao_fixa && v.secao) return v.secao;   // categoria escolhida à mão no ⋯
   const n = semAc(v.nome_original || v.caminho);
   if (v.secao === 'pes' || RX_PESSOAL.test(n)) return 'pes';
   if (/vacina|antitetan|febre amarela|covid/.test(n)) return 'vac';
