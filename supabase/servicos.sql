@@ -264,3 +264,7 @@ grant execute on function public.pasta_conferir_pin(text, text) to service_role;
 
 -- v1.36: certificado que não precisa mais renovar (continua no banco, só não cobra)
 alter table public.certificados add column if not exists ignorar boolean not null default false;
+
+-- v1.38: verificação automática dos PDFs (endireitar e marcar avulsos da Marinha/vacina)
+alter table public.cert_arquivos add column if not exists secao text;
+alter table public.cert_arquivos add column if not exists verificado boolean not null default false;

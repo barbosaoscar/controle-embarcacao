@@ -514,6 +514,7 @@ function secaoDe(col) {
 // documento avulso ("Outros") que pelo nome é vacina ou da Marinha vai para a seção certa
 const semAcento = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function secaoAvulso(v) {
+  if (v.secao === 'mar' || v.secao === 'vac') return v.secao;   // marcado pela verificação automática (ex.: emitido pela Capitania dos Portos)
   const n = semAcento(v.nome_original || v.caminho);
   if (/vacina|antitetan|febre amarela|covid/.test(n)) return 'vac';
   if (/aquaviari|cfaq|apm[aq]?\b|caderneta de marit|graca aranha|bras de aguiar|marinha|capitania|\bdpc\b|stcw|\bcir\b/.test(n)) return 'mar';
