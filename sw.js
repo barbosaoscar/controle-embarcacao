@@ -1,4 +1,4 @@
-const CACHE = 'cmr-v47';
+const CACHE = 'cmr-v48';
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/rotinas.js', 'js/tempo.js', 'js/servicos.js', 'js/navio.js', 'js/manuais.js', 'js/tripcerts.js', 'js/capa.js', 'js/pasta.js', 'js/assinaturas.js', 'js/encerrar.js', 'js/config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo_chief_mate.png', 'icons/logo_controle.png', 'manifest-bordo.webmanifest', 'icons/bordo-192.png'];
 

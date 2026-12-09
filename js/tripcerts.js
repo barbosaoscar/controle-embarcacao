@@ -109,6 +109,7 @@ function htmlCab() {
 }
 function htmlItem(x) {
     const { esc } = C;
+    if (x.estado === 'salvando' && x.auto) return `<div class="card fila"><div class="item"><span class="spin"></span><div class="tx"><div class="a">${esc(x.arquivo.name)}</div><div class="b">Confiança alta · salvando sozinho…</div></div></div></div>`;
     if (x.estado === 'enviando' || x.estado === 'lendo') return `<div class="card fila"><div class="item"><span class="spin"></span><div class="tx"><div class="a">${esc(x.arquivo.name)}</div><div class="b">${x.estado === 'enviando' ? 'Enviando…' : 'Lendo o certificado…'}</div></div></div></div>`;
     const f = x.f, col = C.S.cols.find(c => c.coluna === f.col);
     const semVal = col?.sem_validade;
@@ -116,6 +117,7 @@ function htmlItem(x) {
       <div style="display:flex;gap:8px;align-items:center"><div style="flex:1;font-weight:600;word-break:break-all">${esc(x.arquivo.name)}</div><button class="link" data-ver="${x.id}">Ver arquivo</button></div>
       ${x.erro ? `<div class="aviso">${esc(x.erro)} Preencha à mão.</div>` : x.conf ? `<div class="muted">Leitura da IA${x.modo === 'texto' ? ' (pelo texto do PDF)' : x.modo === 'imagem' ? ' (pela imagem)' : ''}: confiança <b>${esc(x.conf)}</b>${x.nomeDoc ? ` · nome no documento: ${esc(x.nomeDoc)}` : ''}${x.tipoDoc ? ` · ${esc(x.tipoDoc)}` : ''}</div>` : ''}
       ${x.obs ? `<div class="aviso">${esc(x.obs)}</div>` : ''}
+      ${x.contagem ? `<div class="contagem"><span>Confiança média: salva sozinho em <b id="cd-${x.id}">${x.contagem}</b> s se você não mexer.</span><button class="link" data-parar="${x.id}">Vou conferir</button></div>` : ''}
       <label>Tripulante</label><select data-k="trip">${opcoesTrip(f.trip)}</select>
       <label>Certificado</label><select data-k="col">${opcoesCol(f.col)}</select>
       ${f.col === 'EXTRA' ? `<label>Nome do documento</label><input data-k="titulo" value="${esc(f.titulo || '')}" placeholder="ex.: Saúde Mental, Permissão de Trabalho">` : ''}
@@ -155,12 +157,15 @@ function redesenharFila() {
 function ligarFila() {
   document.querySelectorAll('[data-fq]').forEach(card => {
     const x = FILA.find(y => y.id === +card.dataset.fq);
+    if (x?.contagem) card.querySelectorAll('[data-k]').forEach(inp => inp.addEventListener('pointerdown', () => pararContagem(x), { once: true }));   // mexeu: para de contar
     card.querySelectorAll('[data-k]').forEach(inp => inp.onchange = inp.oninput = () => {
       const k = inp.dataset.k;
       x.f[k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+      if (x.contagem) pararContagem(x);
       if (k === 'indet' || k === 'col') { x.v = (x.v || 0) + 1; redesenharFila(); }
     });
   });
+  document.querySelectorAll('[data-parar]').forEach(b => b.onclick = () => pararContagem(FILA.find(y => y.id === +b.dataset.parar)));
   document.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
     const x = FILA.find(y => y.id === +b.dataset.ver);
     window.open(URL.createObjectURL(x.arquivo), '_blank');
@@ -261,12 +266,41 @@ async function ler(x, preTrip) {
     x.erro = 'Leitura automática indisponível (' + (e.message || e) + ').';
   }
   x.estado = 'pronto';
-  // salva sozinho quando a IA achou o tripulante e o certificado; sem número fica em branco, sem validade fica indeterminada
+  // confiança alta: salva sem mostrar · média: mostra e salva sozinho em 10 s se você não mexer · baixa (ou dúvida): só salva quando você clicar
+  // sem número fica em branco, sem validade fica indeterminada
   if (!x.erro && !x.duvida && podeAuto(x.f)) {
-    const desc = `${nomeCurto(C.S.trip.find(t => t.id === x.f.trip))} · ${x.f.col === 'EXTRA' ? x.f.titulo + ' (Outros documentos)' : (C.S.cols.find(c => c.coluna === x.f.col)?.certificado || x.f.col)}`;
-    if (await salvar(x, true)) { AUTO.n++; AUTO.lista.push(desc); agendarAviso(); return; }
+    if (x.conf === 'media') { iniciarContagem(x); return redesenharFila(); }
+    x.auto = true;
+    if (await autoSalvar(x)) return;
+    x.auto = false;
   }
   redesenharFila();
+}
+
+async function autoSalvar(x) {
+  const desc = `${nomeCurto(C.S.trip.find(t => t.id === x.f.trip))} · ${x.f.col === 'EXTRA' ? x.f.titulo + ' (Outros documentos)' : (C.S.cols.find(c => c.coluna === x.f.col)?.certificado || x.f.col)}`;
+  if (await salvar(x, true)) { AUTO.n++; AUTO.lista.push(desc); agendarAviso(); return true; }
+  return false;
+}
+function iniciarContagem(x) {
+  x.contagem = 10;
+  x.timer = setInterval(async () => {
+    if (!x.contagem || !FILA.includes(x) || x.estado !== 'pronto') { x.contagem = null; return clearInterval(x.timer); }
+    x.contagem--;
+    const el = document.getElementById('cd-' + x.id);
+    if (el) el.textContent = x.contagem;
+    if (x.contagem <= 0) {
+      clearInterval(x.timer); x.contagem = null;
+      x.auto = true;
+      if (podeAuto(x.f) && await autoSalvar(x)) return;
+      x.auto = false; x.v = (x.v || 0) + 1; redesenharFila();
+    }
+  }, 1000);
+}
+function pararContagem(x) {
+  if (!x.contagem) return;
+  clearInterval(x.timer); x.contagem = null;
+  document.getElementById('cd-' + x.id)?.closest('.contagem')?.remove();   // some o aviso sem redesenhar o cartão (não perde o campo que você tocou)
 }
 
 // ---- salvamento automático ----
