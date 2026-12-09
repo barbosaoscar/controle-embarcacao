@@ -71,6 +71,9 @@ export function sextasDoEmbarque(e) {
 // tipos: inicio | sexta (semanas) | dia_mes (dia, prazo) | fim | mensal_bram | rancho1 | rancho2 | algum | data
 export const ROTINAS = [
   // Início do embarque
+  { id: 'planilha-cert-navio', titulo: 'Importar planilha da empresa: certificados do barco', tipo: 'inicio', grupo: 'Início do embarque', rota: 'navio' },
+  { id: 'planilha-procedimentos', titulo: 'Importar planilha da empresa: procedimentos', tipo: 'inicio', grupo: 'Início do embarque', rota: 'manuais' },
+  { id: 'limpeza-tanques', titulo: 'Conferir certificado de limpeza dos tanques (semestral) e programar', tipo: 'inicio', grupo: 'Início do embarque', rota: 'navio' },
   { id: 'helm', titulo: 'Dar baixa itens HELM', tipo: 'inicio', grupo: 'Início do embarque' },
   { id: 'tbt-anterior', titulo: 'TBT novos procedimentos da turma anterior', tipo: 'inicio', grupo: 'Início do embarque' },
   { id: '2043', titulo: 'Avaliação de Saúde CZA e TAA', codigo: '2043', tipo: 'inicio', grupo: 'Início do embarque' },

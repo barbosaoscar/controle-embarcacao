@@ -315,6 +315,28 @@ function ligarChecks(occ) {
   $app.querySelectorAll('.chk[data-k]').forEach(b => b.onclick = () => marcar(occ.find(o => o.chave === b.dataset.k), b));
   $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => { const o = occ.find(x => x.chave === b.dataset.altdata); return o.periodica ? alterarData(o) : marcarMensal(o, S.feitoEm?.[o.chave]); });
 }
+// Avisos do início: planilhas da empresa ainda não importadas neste embarque e limpeza dos tanques perto de vencer
+async function avisosInicio(atual) {
+  const el = document.getElementById('avisos-inicio'); if (!el || !atual?.aBordo) return;
+  const ini = R.iso(atual.inicio), av = [];
+  const velha = k => !S.cfg[k]?.em || S.cfg[k].em.slice(0, 10) < ini;
+  if (velha('navio_import')) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit"><span style="font-size:20px">📑</span><div class="tx"><div class="a">Importar a planilha de certificados do barco</div><div class="b">ainda não importada neste embarque</div></div><span class="link">Abrir ›</span></a>`);
+  if (velha('manuais_import')) av.push(`<a class="item" href="#manuais" style="text-decoration:none;color:inherit"><span style="font-size:20px">📘</span><div class="tx"><div class="a">Importar a planilha de procedimentos</div><div class="b">ainda não importada neste embarque</div></div><span class="link">Abrir ›</span></a>`);
+  const tq = await tanquesAVencer().catch(() => []);
+  if (tq.length) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit;align-items:flex-start"><span style="font-size:20px">🛢️</span><div class="tx"><div class="a">Programar limpeza dos tanques</div>
+    <div class="b">${tq.map(t => `${esc(t.nome)}: vence ${R.br(R.d(t.validade))}${t.dias < 0 ? ' (vencido)' : ` (${t.dias} dias)`}`).join('<br>')}</div>
+    <div class="b" style="margin-top:4px">Deixe consumir o par que vai limpar: <b>1S com 2P</b> e <b>1P com 2S</b>.</div></div></a>`);
+  el.innerHTML = av.length ? `<div class="card" style="margin-top:14px;border-left:4px solid var(--yellow)">${av.join('')}</div>` : '';
+}
+// certificados de limpeza de tanque (semestral) que vencem em até 2 meses, da planilha do barco
+async function tanquesAVencer() {
+  const lim = R.iso(R.addDias(R.hoje(), 61));
+  const { data } = await sb.from('itens_seguranca').select('categoria,item,local,obs,validade').eq('origem', 'embarcacao').not('validade', 'is', null).lte('validade', lim);
+  const tx = i => [i.categoria, i.item, i.local, i.obs].join(' ');
+  return (data || []).filter(i => /tanq|tank/i.test(tx(i)) && /limp|clean/i.test(tx(i)))
+    .map(i => ({ nome: [i.item, i.local].filter(Boolean).join(' · '), validade: i.validade, dias: R.difDias(R.hoje(), R.d(i.validade)) }))
+    .sort((a, b) => a.validade.localeCompare(b.validade));
+}
 async function telaInicio() {
   const { atual, occ } = ocorrenciasRelevantes();
   const h = R.hoje();
@@ -347,6 +369,7 @@ async function telaInicio() {
     ${atual.aBordo ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></div>
   </header>
 
+  <div id="avisos-inicio"></div>
   <section class="card pad float ${S.calAberto || pend.length ? '' : 'hidden'}" id="pend">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:14px">Rotinas em aberto</b><span style="font-size:12px;color:${pend.length ? 'var(--red2)' : 'var(--green)'};font-weight:600">${pend.length ? pend.length + ' pendente' + (pend.length > 1 ? 's' : '') : 'tudo em dia'}</span></div>
     <div class="week">${dias.map(dt => `<div class="${R.iso(dt) === R.iso(h) ? 'on' : ''}"><div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div><div class="n">${String(dt.getDate()).padStart(2, '0')}</div><div class="p">${cor(dt) ? `<i style="background:${cor(dt)}"></i>` : ''}</div></div>`).join('')}</div>
@@ -367,7 +390,8 @@ async function telaInicio() {
   <div style="height:16px"></div></div>`;
   document.getElementById('cal').onclick = () => { S.calAberto = !S.calAberto; document.getElementById('pend').classList.toggle('hidden'); };
   ligarChecks(occ);
-  SV.resumoHoje(R).then(r => { const el = document.getElementById('serv-hoje-b'); if (el) el.textContent = r.total ? `${r.feitos} de ${r.total} concluído(s)${r.andamento ? ' · ' + r.andamento + ' em andamento' : ''}` : 'Nada programado · toque para adicionar'; }).catch(() => { });
+  SV.resumoHoje(R).then(r => { const el = document.getElementById('serv-hoje-b'); if (el) el.textContent = r.total ? `${r.feitos} de ${r.total} concluído(s)${r.andamento ? ' · ' + r.andamento + ' em andamento' : ''}` : 'Dia ainda não aberto · toque para abrir'; }).catch(() => { });
+  avisosInicio(atual);
 }
 
 // ---------- Tempo e maré ----------
@@ -1066,7 +1090,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '65 · 09/12';
+const VERSAO_APP = '66 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
