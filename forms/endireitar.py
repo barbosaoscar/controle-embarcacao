@@ -51,7 +51,10 @@ def tratar_pdf(dados, tmp, quer_texto):
         if rot:
             pg.rotate(rot); mudou += 1
         if quer_texto and i == 0:
-            texto = (pg.extract_text() or '')
+            try:
+                texto = (pg.extract_text() or '')
+            except Exception:
+                texto = ''
             if len(texto.strip()) < 40:
                 if rot:
                     Image.open(png).rotate(-rot, expand=True).save(png)
@@ -106,12 +109,15 @@ def main():
                 gir += 1
             if avulso:
                 t = sem_acento(texto + ' ' + caminho)
-                if MARINHA.search(t):
+                if VACINA.search(sem_acento(caminho)):   # o nome manda: "vacinas" é vacina mesmo que o texto cite a Marinha
+                    upd['secao'] = 'vac'; marc += 1
+                elif MARINHA.search(t):
                     upd['secao'] = 'mar'; marc += 1
                 elif VACINA.search(t):
                     upd['secao'] = 'vac'; marc += 1
         except Exception as e:
             erro += 1
+            upd = {'verificado': False}   # tenta de novo na próxima rodada
             print('falha em um arquivo:', type(e).__name__)
         requests.patch(f"{URL}/rest/v1/cert_arquivos?id=eq.{l['id']}", headers={**H, 'Content-Type': 'application/json'},
                        json=upd, timeout=30)
