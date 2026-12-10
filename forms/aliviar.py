@@ -8,10 +8,10 @@ Não reduz resolução, não muda cor, não transforma a página em imagem.
 Segurança:
   - antes de trocar, guarda o ORIGINAL em  backup-original/<caminho>  (mesmo bucket privado);
   - só troca se a nova versão tiver as mesmas páginas e cada página ficar idêntica na renderização;
-  - os certificados do Oscar não são tocados.
+  - do Oscar, só os certificados NR (os demais ficam originais).
 O repositório é público: o log mostra só contagens e tamanhos totais, nunca nomes.
 """
-import os, subprocess, sys, tempfile, zlib
+import os, re, subprocess, sys, tempfile, unicodedata, zlib
 import requests
 import pikepdf
 from PIL import Image, ImageChops, ImageStat
@@ -81,6 +81,19 @@ def igual(a, b, tmp):
     return True
 
 
+def eh_nr(l, cols):
+    """Certificado NR (mesma regra da pasta do app: seção 'E) Certificados NR'). Do Oscar, só esses são aliviados."""
+    if l['coluna'] != 'EXTRA':
+        c = cols.get(l['coluna']) or {}
+        return bool(re.search(r'academy|NR', c.get('grupo') or '', re.I) and re.match(r'\s*NR\b', c.get('certificado') or '', re.I))
+    if l.get('secao_fixa') and l.get('secao'):
+        return l['secao'] == 'nr'
+    n = unicodedata.normalize('NFKD', l.get('nome_original') or l['caminho']).encode('ascii', 'ignore').decode().lower()
+    if re.search(r'vacina|marinha|capitania|aquaviari|stcw|\bcir\b|\bcpd\b|cpf|passaporte|\bcnh\b', n):
+        return False
+    return bool(re.search(r'\bnr\s*-?\s*\d', n))
+
+
 def existe(caminho):
     r = requests.head(f'{URL}/storage/v1/object/certificados/{q(caminho)}', headers=H, timeout=60)
     return r.status_code == 200
@@ -89,12 +102,13 @@ def existe(caminho):
 def main():
     linhas, ini = [], 0
     while True:
-        r = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,tripulante_id&order=id&offset={ini}&limit=1000',
+        r = requests.get(f'{URL}/rest/v1/cert_arquivos?select=id,caminho,tripulante_id,coluna,nome_original,secao,secao_fixa&order=id&offset={ini}&limit=1000',
                          headers=H, timeout=60).json()
         linhas += r; ini += 1000
         if len(r) < 1000:
             break
-    alvo = [l for l in linhas if l['tripulante_id'] != OSCAR and (l['caminho'] or '').lower().endswith('.pdf')]
+    cols = {c['coluna']: c for c in requests.get(f'{URL}/rest/v1/planilha_colunas?select=coluna,grupo,certificado', headers=H, timeout=60).json()}
+    alvo = [l for l in linhas if (l['caminho'] or '').lower().endswith('.pdf') and (l['tripulante_id'] != OSCAR or eh_nr(l, cols))]
     vistos = set(); antes = depois = trocados = iguais_ja = recusados = falhas = pequenos = 0
     for l in alvo:
         caminho = l['caminho']
