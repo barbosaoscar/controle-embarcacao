@@ -1,5 +1,5 @@
-const CACHE = 'cmr-v84';
-const SHELL = ['./', 'index.html', 'pasta.html', 'css/style.css', 'js/app.js', 'js/rotinas.js', 'js/tempo.js', 'js/servicos.js', 'js/navio.js', 'js/manuais.js', 'js/tripcerts.js', 'js/capa.js', 'js/pasta.js', 'js/assinaturas.js', 'js/encerrar.js', 'js/scanner.js', 'js/listas.js', 'js/config.js', 'manifest.webmanifest',
+const CACHE = 'cmr-v85';
+const SHELL = ['./', 'index.html', 'pasta.html', 'css/style.css', 'js/app.js', 'js/rotinas.js', 'js/tempo.js', 'js/servicos.js', 'js/navio.js', 'js/manuais.js', 'js/tripcerts.js', 'js/capa.js', 'js/pasta.js', 'js/assinaturas.js', 'js/encerrar.js', 'js/scanner.js', 'js/pdfleve.js', 'js/listas.js', 'js/config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo_chief_mate.png', 'icons/logo_controle.png', 'manifest-bordo.webmanifest', 'icons/bordo-192.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

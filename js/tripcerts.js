@@ -1,5 +1,6 @@
 // PDFs dos certificados da tripulação: arrastar/escolher arquivos, leitura por IA (Edge Function), conferência e arquivo.
 import * as SC from './scanner.js';
+import { aliviarPdf } from './pdfleve.js';
 let C = null;   // { sb, R, esc, toast, S, carregarCert, redesenhar, email }
 export function initTripCerts(ctx) { C = ctx; }
 
@@ -53,6 +54,9 @@ async function comprimir(arquivo) {
       return blob && blob.size < arquivo.size * 0.85 ? { blob, ext: 'jpg', tipo: 'image/jpeg' } : null;
     }
     if (tipo === 'application/pdf') {
+      // 1º: jeito do iLovePDF (sem rasterizar: texto continua nítido). Quase sempre resolve.
+      const leve = await aliviarPdf(arquivo).catch(e => (console.warn('aliviar falhou', e), null));
+      if (leve) return { blob: leve, ext: 'pdf', tipo: 'application/pdf' };
       const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
       pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
       const doc = await pdfjs.getDocument({ data: await arquivo.arrayBuffer() }).promise;
@@ -61,11 +65,11 @@ async function comprimir(arquivo) {
       const novo = await PDFDocument.create();
       for (let i = 1; i <= doc.numPages; i++) {
         const pg = await doc.getPage(i);
-        const v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 150 / 72 });
+        const v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 170 / 72 });
         const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
         const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
         await pg.render({ canvasContext: ctx, viewport: vp }).promise;
-        const jpg = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.65));
+        const jpg = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.78));
         const img = await novo.embedJpg(await jpg.arrayBuffer());
         novo.addPage([v1.width, v1.height]).drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height });
       }
@@ -247,13 +251,18 @@ async function receber(arquivos, preTrip) {
 
 async function ler(x, preTrip) {
   const { sb } = C;
-  if (x.arquivo.size > 9 * 1024 * 1024) { x.estado = 'pronto'; x.erro = 'Arquivo maior que 9 MB, a IA não lê.'; return redesenharFila(); }
+  // PDF pesado (ex.: certificado da Chouest com 9 MB): a IA lê uma cópia aliviada; o original continua com você
+  if (x.arquivo.size > 3 * 1024 * 1024 && tipoMime(x.arquivo) === 'application/pdf') {
+    x.leitura = await aliviarPdf(x.arquivo).catch(() => null);
+  }
+  const paraLer = x.leitura || x.arquivo;
+  if (paraLer.size > 9 * 1024 * 1024) { x.estado = 'pronto'; x.erro = 'Arquivo maior que 9 MB, a IA não lê.'; return redesenharFila(); }
   x.caminho = `entrada/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext(x.arquivo.name)}`;
-  const up = await sb.storage.from('certificados').upload(x.caminho, x.arquivo, { contentType: tipoMime(x.arquivo) });
+  const up = await sb.storage.from('certificados').upload(x.caminho, paraLer, { contentType: tipoMime(x.arquivo) });
   if (up.error) { x.estado = 'pronto'; x.erro = 'Falha no envio: ' + up.error.message + '.'; x.caminho = null; return redesenharFila(); }
   x.estado = 'lendo'; redesenharFila();
   try {
-    const texto = tipoMime(x.arquivo) === 'application/pdf' ? await textoDoPdf(x.arquivo) : null;
+    const texto = tipoMime(x.arquivo) === 'application/pdf' ? await textoDoPdf(paraLer) : null;
     x.modo = texto ? 'texto' : 'imagem';
     const { data, error } = await sb.functions.invoke('ler-certificado', { body: {
       caminho: x.caminho, texto,
@@ -366,6 +375,11 @@ async function salvar(x, lote = false) {
       const up = await sb.storage.from('certificados').upload(destinoFinal, menor.blob, { contentType: menor.tipo, upsert: true });
       if (up.error) throw up.error;
       await sb.storage.from('certificados').remove([x.caminho]);      // apaga o original que a IA leu
+    } else if (t.id === OSCAR && x.leitura) {
+      // seus certificados: guarda o ORIGINAL intacto (a cópia aliviada foi só para a IA ler)
+      const up = await sb.storage.from('certificados').upload(destino, x.arquivo, { contentType: tipoMime(x.arquivo), upsert: true });
+      if (up.error) throw up.error;
+      await sb.storage.from('certificados').remove([x.caminho]);
     } else {
       const mv = await sb.storage.from('certificados').move(x.caminho, destino);
       if (mv.error) throw mv.error;
