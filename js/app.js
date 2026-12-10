@@ -72,7 +72,7 @@ async function carregarBase() {
     const [cfg, emb, feitos] = await Promise.all([
       sb.from('config').select('*'),
       sb.from('embarques').select('*').order('inicio'),
-      sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em,turma').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
+      sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em,turma,dados').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
     ]);
     S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
     R.definirProximas(S.cfg.periodicas);
@@ -80,6 +80,7 @@ async function carregarBase() {
     S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
     S.feitoEm = Object.fromEntries((feitos.data || []).filter(f => f.feito_em).map(f => [f.rotina_id + '@' + f.data_ref, f.feito_em]));
     S.turmaDe = Object.fromEntries((feitos.data || []).filter(f => f.turma).map(f => [f.rotina_id + '@' + f.data_ref, f.turma]));
+    S.dadosDe = Object.fromEntries((feitos.data || []).filter(f => f.dados).map(f => [f.rotina_id + '@' + f.data_ref, f.dados]));
   }
 }
 // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas
@@ -254,16 +255,16 @@ function ocorrenciasRelevantes() {
   return { atual, occ };
 }
 // pequena janela para escolher uma data (devolve 'AAAA-MM-DD' ou null)
-function pedirData(titulo, texto, padrao) {
+function pedirData(titulo, texto, padrao, caixa) {   // caixa: { rotulo, marcado } → devolve { data, marcado }
   return new Promise(ok => {
     const ov = document.createElement('div'); ov.className = 'janela-fundo';
     ov.innerHTML = `<div class="janela"><div style="font-weight:700;font-size:16px">${esc(titulo)}</div><div class="muted" style="margin:4px 0 10px">${esc(texto)}</div>
-      <input type="date" id="jd-data" value="${padrao}"><div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:2" id="jd-ok">Salvar</button><button class="btn ghost" style="flex:1" id="jd-x">Cancelar</button></div></div>`;
+      <input type="date" id="jd-data" value="${padrao}">${caixa ? `<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:500"><input type="checkbox" id="jd-cx" ${caixa.marcado ? 'checked' : ''} style="width:auto;height:auto"> ${esc(caixa.rotulo)}</label>` : ''}<div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:2" id="jd-ok">Salvar</button><button class="btn ghost" style="flex:1" id="jd-x">Cancelar</button></div></div>`;
     document.body.appendChild(ov);
     const fim = v => { ov.remove(); ok(v); };
     ov.querySelector('#jd-x').onclick = () => fim(null);
     ov.onclick = e => { if (e.target === ov) fim(null); };
-    ov.querySelector('#jd-ok').onclick = () => fim(ov.querySelector('#jd-data').value || null);
+    ov.querySelector('#jd-ok').onclick = () => { const v = ov.querySelector('#jd-data').value || null; fim(caixa ? (v ? { data: v, marcado: ov.querySelector('#jd-cx').checked } : null) : v); };
   });
 }
 async function salvarProxima(id, iso) {
@@ -284,13 +285,16 @@ const ultimaFeita = r => R.addMeses(R.proximaDe(r), -r.meses);
 const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
 // formulário mensal: ao marcar feito, pergunta o dia em que foi realizado (vai para o formulário)
 async function marcarMensal(o, padrao) {
-  const feito = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje()));
-  if (!feito) return;
+  let feito = null, dados = null;
+  if (o.bote) {
+    const r = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje()), { rotulo: '🚤 O bote desceu para a água', marcado: S.dadosDe?.[o.chave]?.agua ?? true });
+    if (!r) return; feito = r.data; dados = { agua: r.marcado };
+  } else { feito = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje())); if (!feito) return; }
   // data num dia de folga (desembarcado): quem fez foi a Turma A
   const turma = R.estadoDia(R.d(feito), escalaLista()) === 'bordo' ? null : 'A';
-  const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: R.iso(o.data), feito_em: feito, turma }, { onConflict: 'rotina_id,data_ref' });
+  const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: R.iso(o.data), feito_em: feito, turma, dados }, { onConflict: 'rotina_id,data_ref' });
   if (error) return toast('Não consegui salvar: ' + error.message);
-  S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito; (S.turmaDe ||= {})[o.chave] = turma;
+  S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito; (S.turmaDe ||= {})[o.chave] = turma; (S.dadosDe ||= {})[o.chave] = dados;
   toast(turma ? `Realizado pela Turma A em ${R.br(R.d(feito))} (você estava de folga)` : 'Realizado em ' + R.br(R.d(feito))); rotear(true);
 }
 async function marcar(o, el) {
@@ -311,7 +315,7 @@ async function marcar(o, el) {
 function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
   const quando = o.feito && S.feitoEm?.[o.chave] ? (S.turmaDe?.[o.chave] === 'A' ? 'feito pela Turma A em ' : 'realizado em ') + R.br(R.d(S.feitoEm[o.chave]), false) : R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
-  const extra = [o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
+  const extra = [o.feito && o.bote && S.dadosDe?.[o.chave] ? (S.dadosDe[o.chave].agua ? '🚤 bote na água' : 'bote não desceu') : '', o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
   const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.mensal && !o.turmaA ? `<button class="link" data-altdata="${esc(o.chave)}">lançar com data</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
@@ -323,7 +327,7 @@ function ligarChecks(occ) {
 }
 // ---------- Calendário da semana no Início: cor do dia = situação do navio; pontinhos = o que foi feito ----------
 const CAT_FEITO = { mensal: { cor: '#7B4FD0', nome: 'Formulário mensal' }, semanal: { cor: '#2F7FD8', nome: 'Formulário semanal' }, rotina: { cor: '#E09A00', nome: 'Rotinas (lubrificação, certificações…)' }, servico: { cor: '#2F9E44', nome: 'Serviço realizado' } };
-function catRotina(r) { return r?.tipo === 'mensal_bram' ? 'mensal' : r?.tipo === 'sexta' && (r.form || r.codigo) ? 'semanal' : 'rotina'; }
+function catRotina(r) { return r?.tipo === 'mensal_bram' && !r.bote ? 'mensal' : r?.tipo === 'sexta' && (r.form || r.codigo) ? 'semanal' : 'rotina'; }
 async function calendarioSemana(occ) {
   const el = document.getElementById('cal-semana'); if (!el) return;
   const h = R.hoje(), mes = !!S.calMes;
@@ -339,13 +343,13 @@ async function calendarioSemana(occ) {
   const isos = dias.map(R.iso), de = isos[0], ate = isos[isos.length - 1];
   const [sit, rf, sv] = await Promise.all([
     SV.situacoesDias(isos).catch(() => ({})),
-    sb.from('rotinas_feitas').select('id,rotina_id,data_ref,feito_em,turma').gte('data_ref', R.iso(R.addDias(dias[0], -45))).lte('data_ref', R.iso(R.addDias(dias[dias.length - 1], 45))),
+    sb.from('rotinas_feitas').select('id,rotina_id,data_ref,feito_em,turma,dados').gte('data_ref', R.iso(R.addDias(dias[0], -45))).lte('data_ref', R.iso(R.addDias(dias[dias.length - 1], 45))),
     sb.from('servicos').select('id,data,titulo').eq('status', 'concluido').gte('data', de).lte('data', ate),
   ]);
   const feitos = {};   // iso -> [{cat, titulo, rf|sv}]
   const add = (iso, x) => { iso = String(iso || '').slice(0, 10); if (iso >= de && iso <= ate) (feitos[iso] ||= []).push(x); };
   // periódicas (lubrificação, fit test): o dia é o da realização (data_ref); as demais: o dia em que foi marcada
-  (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : ''), rf: f }); });
+  (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : '') + (f.dados && 'agua' in f.dados ? (f.dados.agua ? ' · bote na água' : ' · bote não desceu') : ''), rf: f }); });
   (sv.data || []).forEach(x => add(x.data, { cat: 'servico', titulo: x.titulo, sv: x.id }));
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
@@ -492,7 +496,7 @@ function telaRotinas() {
   const h = R.hoje();
   if (!atual) return;
   const grupos = {};
-  for (const o of occ) { const g = o.mensal ? 'Formulários mensais · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
+  for (const o of occ) { const g = o.mensal ? (o.grupo || 'Formulários mensais') + ' · ' + o.mensal + '|' + R.chaveMes(o.data) : o.grupo || (o.tipo === 'sexta' ? `Sexta ${R.br(o.data, false)} · semana ${o.semana}` : o.tipo.startsWith('rancho') ? 'Rancho' : 'Outras'); (grupos[g] ||= []).push(o); }
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Rotinas do embarque</div><div class="t2">${R.br(atual.inicio)} a ${R.br(atual.fim)}</div></header>
   ${Object.entries(grupos).map(([g, os]) => {
     const [nome, mes] = g.split('|');
@@ -1186,7 +1190,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '73 · 09/12';
+const VERSAO_APP = '74 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

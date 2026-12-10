@@ -111,6 +111,8 @@ export const ROTINAS = [
   { id: 'bram-queda', titulo: 'Formulário mensal – Inspeção de Queda de Objetos', tipo: 'mensal_bram' },
   { id: 'bram-quimicos', titulo: 'Formulário mensal – Inventário de Produtos Químicos', tipo: 'mensal_bram' },
   { id: 'bram-tintas', titulo: 'Formulário mensal – Inventário do Paiol de Tintas', tipo: 'mensal_bram' },
+  // Treinamentos mensais: mesma regra de mês (prazo no fim do mês ou no desembarque); pergunta a data e se o bote desceu
+  { id: 'treino-bote', titulo: 'Treinamento mensal do bote de resgate', tipo: 'mensal_bram', grupo: 'Treinamentos mensais', bote: true },
   // Final do embarque (véspera do desembarque)
   { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'tbt-embarque', titulo: 'TBT novos procedimentos do embarque', tipo: 'fim', grupo: 'Final do embarque' },
@@ -160,7 +162,7 @@ export function ocorrencias(e) {
           const [y, mo] = m.split('-').map(Number);
           const ultimo = new Date(y, mo + 1, 0);
           const prazo = ultimo < e.fim ? ultimo : vespera;
-          push(r, prazo, { mensal: MESES[mo], grupo: 'Formulários mensais' });
+          push(r, prazo, { mensal: MESES[mo], grupo: r.grupo || 'Formulários mensais', bote: !!r.bote });
         }
         break;
       }
