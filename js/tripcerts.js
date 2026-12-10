@@ -42,6 +42,7 @@ async function textoDoPdf(arquivo) {
 // Acontece DEPOIS da leitura da IA (ela lê o original que ficou em "entrada/").
 async function comprimir(arquivo) {
   const tipo = tipoMime(arquivo);
+  if (/^Documento escaneado/i.test(arquivo.name || '')) return null;   // o scanner do app já entrega no tamanho certo: não recomprime
   try {
     if (/^image\//.test(tipo)) {
       const bmp = await createImageBitmap(arquivo);
