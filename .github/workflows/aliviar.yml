@@ -1,0 +1,31 @@
+name: Aliviar PDFs guardados
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'backup = só copia os originais para backup-original/ · aliviar = alivia sem perda (precisa do backup antes)'
+        required: true
+        default: 'backup'
+
+concurrency:
+  group: aliviar
+  cancel-in-progress: false
+
+jobs:
+  aliviar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils > /dev/null
+          pip install -q requests pikepdf pillow
+      - run: python forms/aliviar.py ${{ github.event.inputs.modo }}
