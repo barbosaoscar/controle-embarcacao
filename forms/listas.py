@@ -108,3 +108,40 @@ def normam(modelo, saida, cab, pessoas):
     _trocar_tudo(doc, {'QTD': str(len(pessoas)), 'CMT': cab['comandante'], 'LOCAL': cab['local'],
                        'DIA': f'{d.day:02d}', 'MES': MESES[d.month - 1], 'ANO': str(d.year)})
     doc.save(saida)
+
+
+def _rep_runs(p, old, new):
+    """Troca texto num parágrafo mexendo só nos trechos (runs) atingidos, preservando negrito/itálico do resto."""
+    from docx.oxml.ns import qn
+    ts = list(p.iter(qn('w:t')))
+    full = ''.join(t.text or '' for t in ts)
+    i = full.find(old)
+    if i < 0:
+        return False
+    pos, first, fim = 0, True, i + len(old)
+    for t in ts:
+        s = t.text or ''
+        a, b = pos, pos + len(s)
+        pos = b
+        if b <= i or a >= fim:
+            continue
+        lo, hi = max(i, a) - a, min(fim, b) - a
+        t.text = s[:lo] + (new if first else '') + s[hi:]
+        first = False
+        t.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
+    return True
+
+
+def preencher(modelo, saida, mapa):
+    """DMS e Declaração: troca os marcadores {CHAVE} em todo o documento."""
+    from docx.oxml.ns import qn
+    doc = docx.Document(modelo)
+    for p in doc.element.body.iter(qn('w:p')):
+        for k, v in mapa.items():
+            while _rep_runs(p, '{' + k + '}', v):
+                pass
+    doc.save(saida)
+
+
+def data_ext(d):
+    return _data_ext(d)

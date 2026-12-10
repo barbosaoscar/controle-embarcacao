@@ -148,6 +148,22 @@ def fazer_lista(item):
         enviar('formularios', cam + '.docx', arq, DOCX)
         enviar('formularios', cam + '.pdf', pdf)
         saidas[tipo] = {'docx': cam + '.docx', 'pdf': cam + '.pdf'}
+    dms = ped.get('dms')
+    if dms:   # Declaração Marítima de Saúde e Declaração (ANVISA)
+        br_ = lambda iso: dt.date.fromisoformat(iso).strftime('%d/%m/%Y') if iso else ''
+        dd = d('data_doc')
+        for tipo, nome, mapa in [
+            ('dms', f'{dia} DMS', {'PORTO': cab['porto'], 'DATA': dd.strftime('%d/%m/%Y'), 'CMT': cmt, 'DE': dms.get('de') or cab['procedencia'],
+                                   'PARA': dms.get('para') or cab['porto'], 'CCS_LOCAL': dms.get('ccs_local') or '', 'CCS_DATA': br_(dms.get('ccs_data')),
+                                   'ESCALAS': dms.get('escalas') or 'N/A'}),
+            ('declaracao', f'{dia} Declaracao', {'ULT_ATEND': br_(dms.get('ult_atend')), 'CMT': cmt, 'DATA_EXT': listas.data_ext(dd)})]:
+            arq = os.path.join(tmp, nome + '.docx')
+            listas.preencher(os.path.join(base, 'modelos', f'{tipo}.docx'), arq, mapa)
+            pdf = soffice_pdf(arq, tmp)
+            cam = f'listas/{lid}/{nome_seguro(nome)}'
+            enviar('formularios', cam + '.docx', arq, DOCX)
+            enviar('formularios', cam + '.pdf', pdf)
+            saidas['dms' if tipo == 'dms' else 'decl'] = {'docx': cam + '.docx', 'pdf': cam + '.pdf'}
     patch('listas_tripulantes', f'id=eq.{lid}', {'status': 'pronto', 'arquivos': saidas, 'erro': None})
     print('lista', lid, 'pronta com', len(pessoas), 'tripulantes')
 

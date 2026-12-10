@@ -1,4 +1,4 @@
-// Listas de tripulantes para a DUV: Crew List padrão ANVISA e Crew List modelo NORMAM (Marinha), em Word e PDF.
+// Listas de tripulantes para a DUV: Crew List padrão ANVISA e Crew List modelo NORMAM (Marinha), DMS e Declaração, em Word e PDF.
 // O app só manda o pedido (quem entra, datas e portos); o gerador no GitHub busca nome, nascimento, nacionalidade e CIR no Supabase.
 let C;   // { sb, R, esc, toast, app, S, carregarCert, escalaLista, dispararGerador, verArquivo }
 export function initListas(ctx) { C = ctx; }
@@ -28,8 +28,12 @@ export async function telaListas() {
     return f.join(' · ');
   };
   const { data: hist } = await C.sb.from('listas_tripulantes').select('id,criado_em,status,erro,arquivos,pedido').order('id', { ascending: false }).limit(6);
+  const dms = (hist || []).find(h => h.pedido?.dms)?.pedido.dms || {};
+  // emissão do Certificado de Controle Sanitário de Bordo (item 8.02 da planilha do barco)
+  const { data: ccsI } = await C.sb.from('itens_seguranca').select('item,emissao').eq('origem', 'embarcacao').ilike('item', '%Controle%Sanit%').not('emissao', 'is', null).order('emissao', { ascending: false }).limit(1);
+  const ccs = ccsI?.[0]?.emissao || dms.ccs_data;
   const amanha = R.iso(R.addDias(R.hoje(), 1)), hoje = R.iso(R.hoje());
-  C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">Listas de tripulantes (DUV)</div><div class="t2">Crew List padrão ANVISA e modelo NORMAM (Marinha) · Word e PDF</div></header>
+  C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">Listas de tripulantes (DUV)</div><div class="t2">Crew Lists ANVISA e NORMAM, DMS e Declaração · Word e PDF</div></header>
   <div class="cap">CHEGADA / PARTIDA</div>
   <div class="card"><div class="form">
     <label>Porto de chegada / partida</label><input id="l-porto" value="${esc(def.porto)}">
@@ -38,6 +42,17 @@ export async function telaListas() {
     <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Local (ANVISA)</label><input id="l-local" value="${esc(def.local)}"></div><div style="flex:1;min-width:0"><label>Local (NORMAM)</label><input id="l-localn" value="${esc(def.local_normam)}"></div></div>
     <label>Data do documento</label><input id="l-doc" type="date" value="${hoje}">
   </div></div>
+  <div class="cap">DMS E DECLARAÇÃO (ANVISA)</div>
+  <div class="card"><div class="form">
+    <label style="display:flex;gap:8px;align-items:center;margin-top:0"><input type="checkbox" id="d-on" checked style="width:auto;height:auto"> Gerar também a DMS e a Declaração</label>
+    <div id="d-campos">
+    <label>Indo para</label><input id="d-para" value="${esc(dms.para || def.porto)}">
+    <div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Cert. sanitário emitido em</label><input id="d-ccsl" value="${esc(dms.ccs_local || 'Niterói - RJ')}"></div><div style="flex:1;min-width:0"><label>Data de emissão</label><input id="d-ccsd" type="date" value="${esc(ccs || '')}"></div></div>
+    <label>Portos de escala (últimos 30 dias, com data de saída)</label><textarea id="d-esc" rows="2" placeholder="05/11/2026 – Porto de Niterói – RJ // 16/11/2026 – Porto de Niterói - RJ">${esc(dms.escalas || '')}</textarea>
+    <label>Último atendimento no Livro Médico</label><input id="d-atend" type="date" value="${esc(dms.ult_atend || '')}">
+    </div>
+  </div></div>
+  <div class="muted" style="margin:6px 16px 0">A DMS sai com todas as questões de saúde como “Não” e reinspeção “Sim”, igual ao modelo. Se houver caso a bordo, ajuste no Word.</div>
   <div class="cap">QUEM ENTRA NA LISTA</div>
   <div class="card">${ativos.map(t => { const on = t.a_bordo; const fl = falta(t); return `<div class="item lst-pessoa" data-id="${esc(t.id)}" style="flex-wrap:wrap;align-items:flex-start">
       <label style="display:flex;gap:10px;align-items:center;flex:1;min-width:0"><input type="checkbox" class="l-on" ${on ? 'checked' : ''} style="width:auto;height:auto"><span class="pill n">${esc(t.cargo)}</span><span class="a" style="min-width:0">${esc(t.nome)}</span></label>
@@ -51,6 +66,7 @@ export async function telaListas() {
 
   C.app.querySelectorAll('.lst-pessoa .l-on').forEach(cb => cb.onchange = () => { cb.closest('.lst-pessoa').querySelector('.lst-datas').hidden = !cb.checked; });
   ligarHist();
+  document.getElementById('d-on').onchange = e => { document.getElementById('d-campos').hidden = !e.target.checked; };
   document.getElementById('l-gerar').onclick = async () => {
     const v = id => document.getElementById(id).value.trim();
     const pessoas = [...C.app.querySelectorAll('.lst-pessoa')].filter(el => el.querySelector('.l-on').checked)
@@ -59,7 +75,12 @@ export async function telaListas() {
     if (!v('l-data') || !v('l-doc')) return C.toast('Preencha as datas');
     const cab = { porto: v('l-porto'), data: v('l-data'), procedencia: v('l-proc'), local: v('l-local'), local_normam: v('l-localn'), data_doc: v('l-doc') };
     const b = document.getElementById('l-gerar'); b.disabled = true; b.textContent = 'Enviando pedido…';
-    const { error } = await C.sb.from('listas_tripulantes').insert({ pedido: { cab, pessoas } });
+    const pedido = { cab, pessoas };
+    if (document.getElementById('d-on').checked) {
+      if (!v('d-ccsd') || !v('d-atend')) return C.toast('Preencha a emissão do certificado sanitário e o último atendimento');
+      pedido.dms = { de: cab.procedencia, para: v('d-para'), ccs_local: v('d-ccsl'), ccs_data: v('d-ccsd'), escalas: v('d-esc') || 'N/A', ult_atend: v('d-atend') };
+    }
+    const { error } = await C.sb.from('listas_tripulantes').insert({ pedido });
     if (error) { b.disabled = false; b.textContent = 'Gerar listas (Word e PDF)'; return C.toast(error.message); }
     if (adm) C.sb.from('config').upsert({ chave: 'duv', valor: { porto: cab.porto, procedencia: cab.procedencia, local: cab.local, local_normam: cab.local_normam, lugar: def.lugar } }).then(() => {});
     await C.dispararGerador().catch(() => {});
@@ -77,7 +98,9 @@ function linhaHist(h) {
     const a = h.arquivos;
     return `<div class="item" style="flex-wrap:wrap"><div class="tx" style="width:100%"><div class="a" style="font-size:13px">${esc(t)}</div></div>
       <div class="lst-arqs"><span>ANVISA</span><button class="btn sm" data-pdf="${esc(a.anvisa.pdf)}" data-tit="Crew List ANVISA">PDF</button><button class="btn sm ghost" data-doc="${esc(a.anvisa.docx)}">Word</button>
-      <span>NORMAM</span><button class="btn sm" data-pdf="${esc(a.normam.pdf)}" data-tit="Crew List NORMAM">PDF</button><button class="btn sm ghost" data-doc="${esc(a.normam.docx)}">Word</button></div></div>`;
+      <span>NORMAM</span><button class="btn sm" data-pdf="${esc(a.normam.pdf)}" data-tit="Crew List NORMAM">PDF</button><button class="btn sm ghost" data-doc="${esc(a.normam.docx)}">Word</button>
+      ${a.dms ? `<span>DMS</span><button class="btn sm" data-pdf="${esc(a.dms.pdf)}" data-tit="Declaração Marítima de Saúde">PDF</button><button class="btn sm ghost" data-doc="${esc(a.dms.docx)}">Word</button>` : ''}
+      ${a.decl ? `<span>Declaração</span><button class="btn sm" data-pdf="${esc(a.decl.pdf)}" data-tit="Declaração">PDF</button><button class="btn sm ghost" data-doc="${esc(a.decl.docx)}">Word</button>` : ''}</div></div>`;
   }
   const st = h.status === 'erro' ? `<span style="color:var(--red2)">não gerou: ${esc(h.erro || '')}</span>` : '<span class="spin"></span> gerando…';
   return `<div class="item"><div class="tx"><div class="a" style="font-size:13px">${esc(t)}</div><div class="b">${st}</div></div></div>`;
