@@ -9,7 +9,7 @@ const ST = {
   cancelado: { nome: 'Cancelado', cor: '#7A1414', bg: '#FDECEC' },
 };
 const ORDEM = { andamento: 0, programado: 1, concluido: 2, cancelado: 3 };
-const CATEGORIAS = ['Limpeza interna', 'Baldeação', 'Tratamento e pintura', 'Manutenção', 'Inspeção', 'Movimentação de carga', 'Abastecimento', 'Certificação', 'Outro'];
+const CATEGORIAS = ['Limpeza interna', 'Descarte de resíduos', 'Baldeação', 'Tratamento e pintura', 'Manutenção', 'Inspeção', 'Movimentação de carga', 'Abastecimento', 'Certificação', 'Outro'];
 const SIT = { fora: 'Fora de barra', Fundeio: 'Fundeado', Porto: 'Atracado', Docagem: 'Docagem' };
 const V = { dia: null, estadias: [], servicos: [], empresas: [] };
 
@@ -157,7 +157,7 @@ export async function telaServicos() {
       <span class="dot" style="background:${ST[s.status].cor}"></span>
       <div class="tx"><div class="a" style="${s.status === 'cancelado' ? 'text-decoration:line-through;color:#8A95A3' : ''}">${esc(s.titulo)}</div>
       <div class="b">${esc(s.categoria || '')}${s.categoria ? ' · ' : ''}${esc(quem(s))}${s.servico_fotos?.length ? ' · 📷 ' + s.servico_fotos.length : ''}</div></div>${pill(s.status)}${s.status !== 'cancelado' ? `<button class="ok-btn ${s.status === 'concluido' ? 'on' : ''}" data-ok="${s.id}" title="${s.status === 'concluido' ? 'Desfazer conclusão' : 'Marcar como concluído'}" aria-label="Concluir">✓</button>` : ''}</a>`).join('')}
-    <div class="item" style="gap:8px;flex-wrap:wrap">${podeAbrir ? `<button class="btn sm" id="abrir-dia">Abrir serviços do dia</button>` : ''}<a class="btn red sm" href="#servico/novo">+ Serviço</a>
+    <div class="item" style="gap:8px;flex-wrap:wrap">${podeAbrir ? `<button class="btn sm" id="abrir-dia">Abrir serviços do dia</button>` : ''}<a class="btn red sm" href="#servico/novo">+ Serviço</a>${C.aBordo(V.dia) && sitSel !== 'indef' ? `<button class="btn ghost sm" id="residuo">♻️ Descarte de resíduo</button>` : ''}
       ${pendOntem.length ? `<button class="btn ghost sm" id="trazer">Trazer ${pendOntem.length} pendente(s) do dia anterior</button>` : ''}
       <a class="btn ghost sm" href="#ata">Ata do dia</a></div>
   </div>
@@ -175,6 +175,13 @@ export async function telaServicos() {
   document.getElementById('ir-dia').onchange = e => e.target.value && ir(e.target.value);
   document.getElementById('sem-ant').onclick = () => ir(R.iso(R.addDias(sel, -7)));
   document.getElementById('sem-prox').onclick = () => ir(R.iso(R.addDias(sel, 7)));
+  const rz = document.getElementById('residuo');
+  if (rz) rz.onclick = async () => {   // fora de barra: orgânico ao mar (foto do bandalho); fundeado/atracado: para terra (MRM em foto ou PDF)
+    const mar = sitSel === 'fora';
+    const { data, error } = await C.sb.from('servicos').insert({ data: V.dia, titulo: mar ? 'Descarte de resíduo orgânico ao mar' : 'Descarte de resíduos para estação em terra (MRM)', categoria: 'Descarte de resíduos', executor: 'BRAM', status: 'concluido', obs: mar ? 'Posições GPS e quantidade na foto do bandalho' : 'MRMs anexados' }).select('id').single();
+    if (error) return C.toast(error.message);
+    C.toast(mar ? 'Anexe a foto do bandalho' : 'Anexe os MRMs (foto ou PDF)'); location.hash = 'servico/' + data.id;
+  };
   const ab = document.getElementById('abrir-dia'); if (ab) ab.onclick = () => { ab.disabled = true; abrirDia(V.dia); };
   const t = document.getElementById('trazer');
   if (t) t.onclick = async () => {
@@ -207,11 +214,11 @@ export async function telaServicos() {
 // ---------- editor ----------
 async function reduzirFoto(file) {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));   // dá para ler as posições do bandalho
   const cv = document.createElement('canvas');
   cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
   cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
-  return new Promise(r => cv.toBlob(r, 'image/jpeg', 0.72));
+  return new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
 }
 async function urlsFotos(fotos) {
   if (!fotos?.length) return {};
@@ -243,8 +250,9 @@ export async function telaServico(id) {
     ${novo ? `<label>Repetir</label><select id="s-rep"><option value="0">Não repetir</option><option value="1">Todo dia</option><option value="7">Toda semana</option></select>
       <div id="rep-box" class="hidden"><label>Até</label><input type="date" id="s-ate"></div>` : ''}
     <label>Observações</label><textarea id="s-obs" placeholder="Opcional">${esc(s.obs || '')}</textarea>
-    ${novo ? '' : `<label>Fotos</label><div class="fotos">${(s.servico_fotos || []).map(f => `<div class="ft"><img src="${urls[f.id] || ''}" alt=""><button data-delfoto="${f.id}" data-cam="${esc(f.caminho)}">✕</button></div>`).join('')}
-      <label class="ft add">📷<span>Adicionar</span><input type="file" accept="image/*" id="s-foto" multiple hidden></label></div>`}
+    ${novo ? '' : `<label>Fotos e arquivos</label><div class="fotos">${(s.servico_fotos || []).map(f => `<div class="ft">${/\.pdf$/i.test(f.caminho) ? `<a href="${urls[f.id] || '#'}" target="_blank" rel="noopener" class="ft-pdf">📄<span>PDF</span></a>` : `<a href="${urls[f.id] || '#'}" target="_blank" rel="noopener"><img src="${urls[f.id] || ''}" alt=""></a>`}<button data-delfoto="${f.id}" data-cam="${esc(f.caminho)}">✕</button></div>`).join('')}
+      <label class="ft add">📷<span>Foto</span><input type="file" accept="image/*" id="s-foto" multiple hidden></label>
+      <label class="ft add">📄<span>PDF</span><input type="file" accept="application/pdf" id="s-pdf" multiple hidden></label></div>`}
     <button class="btn red" id="s-salvar">${novo ? 'Adicionar' : 'Salvar'}</button>
     ${novo ? '<div class="muted">Depois de adicionar, abra o serviço para anexar fotos.</div>' : '<button class="btn ghost" id="s-apagar">Apagar serviço</button>'}
   </div></div><div style="height:16px"></div></div>`;
@@ -296,8 +304,20 @@ export async function telaServico(id) {
     }
     telaServico(s.id);
   };
+  const ipdf = document.getElementById('s-pdf');
+  if (ipdf) ipdf.onchange = async () => {   // PDF vai como está (ex.: MRM digital)
+    C.toast('Enviando PDF(s)…');
+    for (const f of ipdf.files) {
+      if (f.size > 15 * 1024 * 1024) { C.toast('PDF maior que 15 MB'); continue; }
+      const cam = `${s.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.pdf`;
+      const up = await sb.storage.from('servicos').upload(cam, f, { contentType: 'application/pdf' });
+      if (up.error) { C.toast(up.error.message); return; }
+      await sb.from('servico_fotos').insert({ servico_id: s.id, caminho: cam });
+    }
+    telaServico(s.id);
+  };
   C.app.querySelectorAll('[data-delfoto]').forEach(b => b.onclick = async () => {
-    if (!confirm('Apagar esta foto?')) return;
+    if (!confirm('Apagar este anexo?')) return;
     await sb.storage.from('servicos').remove([b.dataset.cam]);
     await sb.from('servico_fotos').delete().eq('id', b.dataset.delfoto);
     telaServico(s.id);
