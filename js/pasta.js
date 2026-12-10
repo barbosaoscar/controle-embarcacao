@@ -64,8 +64,8 @@ export async function abrirQr(t) {
       if (error) return toast(error.message);
       toast('PIN salvo'); pinSt();
     };
-    ov.querySelector('#qr-copiar').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { prompt('Copie o link:', url); } };
-    const en = ov.querySelector('#qr-enviar'); if (en) en.onclick = () => navigator.share({ title: 'Meus certificados', text: `Pasta de certificados – ${TC.nomeCurto(t)}`, url }).catch(() => {});
+    ov.querySelector('#qr-copiar').onclick = async () => { const txt = `Certificados - ${TC.nomeCurto(t)}\n${url}`; try { await navigator.clipboard.writeText(txt); toast('Link copiado com o nome'); } catch { prompt('Copie o link:', txt); } };
+    const en = ov.querySelector('#qr-enviar'); if (en) en.onclick = () => navigator.share({ title: `Certificados - ${TC.nomeCurto(t)}`, text: `Certificados - ${TC.nomeCurto(t)}`, url }).catch(() => {});
     ov.querySelector('#qr-imprimir').onclick = () => { document.body.classList.add('imprimindo-qr'); window.print(); setTimeout(() => document.body.classList.remove('imprimindo-qr'), 500); };
     ov.querySelector('#qr-novo').onclick = async () => { if (confirm('Gerar um QR novo? O QR antigo (impresso ou enviado) deixa de funcionar.')) { await desenhar(true); toast('QR novo gerado'); } };
   };
