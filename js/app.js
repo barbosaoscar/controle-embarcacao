@@ -339,13 +339,14 @@ async function calendarioSemana(occ) {
   const isos = dias.map(R.iso), de = isos[0], ate = isos[isos.length - 1];
   const [sit, rf, sv] = await Promise.all([
     SV.situacoesDias(isos).catch(() => ({})),
-    sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(dias[0], -45))).lte('data_ref', R.iso(R.addDias(dias[dias.length - 1], 45))),
-    sb.from('servicos').select('data,titulo').eq('status', 'concluido').gte('data', de).lte('data', ate),
+    sb.from('rotinas_feitas').select('id,rotina_id,data_ref,feito_em,turma').gte('data_ref', R.iso(R.addDias(dias[0], -45))).lte('data_ref', R.iso(R.addDias(dias[dias.length - 1], 45))),
+    sb.from('servicos').select('id,data,titulo').eq('status', 'concluido').gte('data', de).lte('data', ate),
   ]);
-  const feitos = {};   // iso -> [{cat, titulo}]
-  const add = (iso, cat, titulo) => { if (iso >= de && iso <= ate) (feitos[iso] ||= []).push({ cat, titulo }); };
-  (rf.data || []).forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(f.feito_em || f.data_ref, catRotina(r), r?.titulo || f.rotina_id); });
-  (sv.data || []).forEach(x => add(x.data, 'servico', x.titulo));
+  const feitos = {};   // iso -> [{cat, titulo, rf|sv}]
+  const add = (iso, x) => { iso = String(iso || '').slice(0, 10); if (iso >= de && iso <= ate) (feitos[iso] ||= []).push(x); };
+  // periódicas (lubrificação, fit test): o dia é o da realização (data_ref); as demais: o dia em que foi marcada
+  (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : ''), rf: f }); });
+  (sv.data || []).forEach(x => add(x.data, { cat: 'servico', titulo: x.titulo, sv: x.id }));
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
   const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
@@ -359,10 +360,24 @@ async function calendarioSemana(occ) {
     ${grade}
     <div style="text-align:right;margin:2px 0 4px"><button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
-      ${lista.length ? lista.map(x => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i>${esc(x.titulo)}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
+      ${lista.length ? lista.map((x, i) => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i><span style="flex:1">${esc(x.titulo)}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
     <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
     <div class="legenda-sit">${SV.legendaSituacoes().map(c => `<span><i style="background:${c.bg}">${c.ic}</i>${c.nome}</span>`).join('')}</div>`;
   el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
+  el.querySelectorAll('[data-desm]').forEach(b => b.onclick = async () => {
+    const x = lista[+b.dataset.desm], f = x.rf, r = R.ROTINAS.find(z => z.id === f.rotina_id);
+    if (!confirm(`Desmarcar "${x.titulo}"?\nEla volta a aparecer como pendente.`)) return;
+    const { error } = await sb.from('rotinas_feitas').delete().eq('id', f.id);
+    if (error) return toast(error.message);
+    if (r?.tipo === 'periodica') {   // a próxima volta a contar da realização anterior (ou da data-base)
+      const { data: ant } = await sb.from('rotinas_feitas').select('data_ref').eq('rotina_id', r.id).order('data_ref', { ascending: false }).limit(1);
+      const p = { ...(S.cfg.periodicas || {}) };
+      if (ant?.length) p[r.id] = R.iso(R.addMeses(R.d(ant[0].data_ref), r.meses)); else delete p[r.id];
+      await sb.from('config').upsert({ chave: 'periodicas', valor: p }); S.cfg.periodicas = p; R.definirProximas(p);
+    }
+    S.feitos.delete(f.rotina_id + '@' + f.data_ref);
+    toast('Desmarcada'); rotear(true);
+  });
   const passo = n => {
     if (mes) { const r = S.calMesRef || new Date(h.getFullYear(), h.getMonth(), 1); S.calMesRef = new Date(r.getFullYear(), r.getMonth() + n, 1); }
     else S.calSem = (S.calSem || 0) + n;
@@ -1171,7 +1186,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '72 · 09/12';
+const VERSAO_APP = '73 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
