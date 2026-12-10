@@ -274,8 +274,8 @@ async function salvarProxima(id, iso) {
   S.cfg.periodicas = p; R.definirProximas(p); return true;
 }
 // rotina periódica: sempre se informa o dia em que FOI FEITA; o app calcula a próxima (feita + intervalo)
-async function marcarPeriodica(o, padrao) {
-  const feito = await pedirData(o.titulo, 'Em que dia foi feita? A próxima é calculada a partir dela.', padrao || R.iso(R.hoje()));
+async function marcarPeriodica(o, padrao, direto = false) {
+  const feito = direto ? R.iso(o.data) : await pedirData(o.titulo, 'Em que dia foi feita? A próxima é calculada a partir dela.', padrao || R.iso(o.data));
   if (!feito) return;
   const prox = R.iso(R.addMeses(R.d(feito), o.meses));
   await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });   // histórico (vai para formulários e passagem de serviço)
@@ -286,7 +286,7 @@ const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
 // formulário mensal: ao marcar feito, pergunta o dia em que foi realizado (vai para o formulário)
 async function marcarMensal(o, padrao, direto = false) {
   let feito = null, dados = null;
-  if (direto) { feito = R.iso(R.hoje()); dados = o.bote ? { agua: true } : null; }   // quadradinho: feito hoje ("alterar" muda a data)
+  if (direto) { feito = R.iso(o.data); dados = o.bote ? { agua: true } : null; }   // quadradinho: aceita a data programada ("alterar" muda a data)
   else if (o.bote) {
     const r = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje()), { rotulo: '🚤 O bote desceu para a água', marcado: S.dadosDe?.[o.chave]?.agua ?? true });
     if (!r) return; feito = r.data; dados = { agua: r.marcado };
@@ -299,14 +299,14 @@ async function marcarMensal(o, padrao, direto = false) {
   toast(turma ? `Realizado pela Turma A em ${R.br(R.d(feito))} (você estava de folga)` : 'Realizado em ' + R.br(R.d(feito))); rotear(true);
 }
 async function marcar(o, el) {
-  if (o.periodica) return marcarPeriodica(o);
+  if (o.periodica) return marcarPeriodica(o, null, true);
   if (o.mensal && !o.turmaA && !S.feitos.has(o.chave)) return marcarMensal(o, null, true);
   const dt = R.iso(o.data);
   if (S.feitos.has(o.chave)) {
     await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
     S.feitos.delete(o.chave); if (S.turmaDe) delete S.turmaDe[o.chave];
   } else {
-    const feito = R.iso(R.hoje());
+    const feito = dt;   // quadradinho = feito na data programada
     const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: dt, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });
     if (error) return toast('Não consegui salvar: ' + error.message);
     S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito;
@@ -349,8 +349,8 @@ async function calendarioSemana(occ) {
   ]);
   const feitos = {};   // iso -> [{cat, titulo, rf|sv}]
   const add = (iso, x) => { iso = String(iso || '').slice(0, 10); if (iso >= de && iso <= ate) (feitos[iso] ||= []).push(x); };
-  // dia no calendário: periódicas e mensais = dia lançado; as demais = dia programado da rotina
-  (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : r?.tipo === 'mensal_bram' ? (f.feito_em || f.data_ref) : f.data_ref, { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : '') + (f.dados && 'agua' in f.dados ? (f.dados.agua ? ' · bote na água' : ' · bote não desceu') : ''), rf: f }); });
+  // dia no calendário = dia em que foi realizada (quadradinho = dia programado; "alterar" = dia escolhido)
+  (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : '') + (f.dados && 'agua' in f.dados ? (f.dados.agua ? ' · bote na água' : ' · bote não desceu') : ''), rf: f }); });
   (sv.data || []).forEach(x => add(x.data, { cat: x.categoria === 'Descarte de resíduos' ? 'residuo' : 'servico', titulo: x.titulo, sv: x.id }));
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
@@ -1191,7 +1191,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '75 · 09/12';
+const VERSAO_APP = '76 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
