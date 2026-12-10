@@ -410,7 +410,20 @@ async function avisosInicio(atual) {
   if (tq.length) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit;align-items:flex-start"><span style="font-size:20px">🛢️</span><div class="tx"><div class="a">Programar limpeza dos tanques</div>
     <div class="b">${tq.map(t => `${esc(t.nome)}: vence ${R.br(R.d(t.validade))}${t.dias < 0 ? ' (vencido)' : ` (${t.dias} dias)`}`).join('<br>')}</div>
     <div class="b" style="margin-top:4px">Deixe consumir o par que vai limpar: <b>1S com 2P</b> e <b>1P com 2S</b>.</div></div></a>`);
+  const an = await analisesAVencer().catch(() => []);
+  if (an.length) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit;align-items:flex-start"><span style="font-size:20px">🧪</span><div class="tx"><div class="a">Coletar água para análise</div>
+    <div class="b">${an.map(t => `${esc(t.nome)}: vence ${R.br(R.d(t.validade))}${t.dias < 0 ? ' (vencido)' : ` (${t.dias} dias)`}`).join('<br>')}</div>
+    <div class="b" style="margin-top:4px">A cultura leva <b>15 dias</b> — colete com antecedência.</div></div></a>`);
   el.innerHTML = av.length ? `<div class="card" style="margin-top:14px;border-left:4px solid var(--yellow)">${av.join('')}</div>` : '';
+}
+// laudos de potabilidade e análises de SAO/efluente (ETE) que vencem em até 30 dias — coleta precisa de 15 dias de cultura
+async function analisesAVencer() {
+  const lim = R.iso(R.addDias(R.hoje(), 30));
+  const { data } = await sb.from('itens_seguranca').select('item,obs,validade').eq('origem', 'embarcacao').not('validade', 'is', null).lte('validade', lim);
+  const curto = i => (i.item.split(' / ')[0] || i.item).replace(/^[\d.]+\s*/, '');
+  return (data || []).filter(i => /potabil|potability|\bSAO\b|OWS|efluente|sewage/i.test(i.item) && !/limp|clean/i.test(i.item))
+    .map(i => ({ nome: [curto(i), (i.obs || '').match(/Tanque[^\n]*/i)?.[0]].filter(Boolean).join(' · '), validade: i.validade, dias: R.difDias(R.hoje(), R.d(i.validade)) }))
+    .sort((a, b) => a.validade.localeCompare(b.validade));
 }
 // certificados de limpeza de tanque (semestral) que vencem em até 2 meses, da planilha do barco
 async function tanquesAVencer() {
@@ -1195,7 +1208,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '80 · 10/12';
+const VERSAO_APP = '81 · 10/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
