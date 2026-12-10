@@ -959,7 +959,7 @@ function textoOnline(t, itens) {
   return `Olá, ${nome}! Você já fez a parte prática a bordo destes cursos:\n` + itens.map(({ col, p }) => `• ${col?.certificado || p.coluna} (prática em ${R.br(R.d(p.data))})`).join('\n') + `\nFalta concluir a parte online na Bram Academy. Assim que sair o certificado, me manda o PDF ASSINADO por aqui. Obrigado!`;
 }
 async function telaFaltando() {
-  if (!S.cols.length) await carregarCert();
+  await carregarCert();   // sempre busca de novo: reflete na hora os PDFs lançados (inclusive de outro aparelho)
   const { data: trein } = await sb.from('treinamentos_praticos').select('*');
   const online = onlinePendente(trein || []);
   const lista = S.trip.map(t => ({ t, itens: faltandoDe(t) })).filter(x => x.itens.length);
@@ -1208,7 +1208,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '83 · 10/12';
+const VERSAO_APP = '84 · 10/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
