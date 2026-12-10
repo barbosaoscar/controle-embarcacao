@@ -77,6 +77,7 @@ function status(c, col, todos) {
   const { R } = C;
   const v = (c?.valor || '').trim();
   if (!v || v === '-') return { cls: 'n', txt: '' };
+  if (c.ignorar) return { cls: 'i', txt: 'não precisa renovar' };   // o Imediato marcou para não acompanhar
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeterminado' };
   const pd = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
   const dt = c.validade ? R.d(c.validade) : pd(v);

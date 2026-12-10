@@ -58,7 +58,7 @@ Deno.serve(async (req) => {
 
     const [t, certs, cols, arqs] = await Promise.all([
       sb.from('tripulantes').select('id, nome, nome_curto, cargo, categoria, turma').eq('id', id).maybeSingle(),
-      sb.from('certificados').select('tripulante_id, coluna, certificado, grupo, valor, validade, arquivo').eq('tripulante_id', id),
+      sb.from('certificados').select('tripulante_id, coluna, certificado, grupo, valor, validade, arquivo, ignorar').eq('tripulante_id', id),
       sb.from('planilha_colunas').select('coluna, certificado, grupo, sem_validade, ordem').order('ordem'),
       sb.from('cert_arquivos').select('id, coluna, caminho, nome_original, validade, atual, secao').eq('tripulante_id', id).eq('atual', true),
     ]);
