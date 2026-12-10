@@ -1,3 +1,4 @@
+import * as SC from './scanner.js';
 // Serviços de bordo: programação diária, estadias (porto/fundeio), fotos, ata e relatório
 let C; // { sb, R, esc, toast, app, cfg }
 export function initServicos(ctx) { C = ctx; }
@@ -251,8 +252,11 @@ export async function telaServico(id) {
       <div id="rep-box" class="hidden"><label>Até</label><input type="date" id="s-ate"></div>` : ''}
     <label>Observações</label><textarea id="s-obs" placeholder="Opcional">${esc(s.obs || '')}</textarea>
     ${novo ? '' : `<label>Fotos e arquivos</label><div class="fotos">${(s.servico_fotos || []).map(f => `<div class="ft">${/\.pdf$/i.test(f.caminho) ? `<a href="${urls[f.id] || '#'}" target="_blank" rel="noopener" class="ft-pdf">📄<span>PDF</span></a>` : `<a href="${urls[f.id] || '#'}" target="_blank" rel="noopener"><img src="${urls[f.id] || ''}" alt=""></a>`}<button data-delfoto="${f.id}" data-cam="${esc(f.caminho)}">✕</button></div>`).join('')}
-      <label class="ft add">📷<span>Foto</span><input type="file" accept="image/*" id="s-foto" multiple hidden></label>
-      <label class="ft add">📄<span>PDF</span><input type="file" accept="application/pdf" id="s-pdf" multiple hidden></label></div>`}
+      <label class="ft add">📷<span>Câmera</span><input type="file" accept="image/*" capture="environment" id="s-cam" hidden></label>
+      <button type="button" class="ft add" id="s-scan">🧾<span>Escanear</span></button>
+      <label class="ft add">🖼️<span>Galeria</span><input type="file" accept="image/*" id="s-foto" multiple hidden></label>
+      <label class="ft add">📄<span>PDF</span><input type="file" accept="application/pdf" id="s-pdf" multiple hidden></label></div>
+      ${s.categoria === 'Descarte de resíduos' ? `<div class="muted" style="margin-top:6px">${/mar/i.test(s.titulo) ? 'Descarte ao mar: tire a foto do bandalho pela <b>Câmera</b>.' : 'Descarte para terra: use <b>Escanear</b> para os MRMs (vira um PDF).'}</div>` : ''}`}
     <button class="btn red" id="s-salvar">${novo ? 'Adicionar' : 'Salvar'}</button>
     ${novo ? '<div class="muted">Depois de adicionar, abra o serviço para anexar fotos.</div>' : '<button class="btn ghost" id="s-apagar">Apagar serviço</button>'}
   </div></div><div style="height:16px"></div></div>`;
@@ -292,10 +296,19 @@ export async function telaServico(id) {
     await sb.from('servicos').delete().eq('id', s.id);
     location.hash = 'servicos';
   };
-  const inp = document.getElementById('s-foto');
-  if (inp) inp.onchange = async () => {
+  const enviarPdf = async f => {
+    const cam = `${s.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.pdf`;
+    const up = await sb.storage.from('servicos').upload(cam, f, { contentType: 'application/pdf' });
+    if (up.error) { C.toast(up.error.message); return false; }
+    await sb.from('servico_fotos').insert({ servico_id: s.id, caminho: cam }); return true;
+  };
+  const sc = document.getElementById('s-scan');
+  if (sc) sc.onclick = () => SC.abrirScanner(async arq => { C.toast('Enviando…'); if (await enviarPdf(arq)) telaServico(s.id); }, { esc: C.esc, toast: C.toast });
+  const inp = document.getElementById('s-foto'), icam = document.getElementById('s-cam');
+  if (icam) icam.onchange = () => { inp.onchange.call(null, icam.files); };
+  if (inp) inp.onchange = async (lista) => {
     C.toast('Enviando foto(s)…');
-    for (const f of inp.files) {
+    for (const f of (lista instanceof FileList ? lista : inp.files)) {
       const blob = await reduzirFoto(f);
       const cam = `${s.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`;
       const up = await sb.storage.from('servicos').upload(cam, blob, { contentType: 'image/jpeg' });
@@ -309,10 +322,7 @@ export async function telaServico(id) {
     C.toast('Enviando PDF(s)…');
     for (const f of ipdf.files) {
       if (f.size > 15 * 1024 * 1024) { C.toast('PDF maior que 15 MB'); continue; }
-      const cam = `${s.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.pdf`;
-      const up = await sb.storage.from('servicos').upload(cam, f, { contentType: 'application/pdf' });
-      if (up.error) { C.toast(up.error.message); return; }
-      await sb.from('servico_fotos').insert({ servico_id: s.id, caminho: cam });
+      if (!await enviarPdf(f)) return;
     }
     telaServico(s.id);
   };
