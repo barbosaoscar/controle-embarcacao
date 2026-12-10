@@ -1073,7 +1073,44 @@ function telaMais() {
 }
 
 // ---------- Ajustes ----------
+// Backup: zip com os PDFs guardados (pasta por tripulante). Monta no próprio aparelho, sem compactar de novo (PDF já é comprimido).
+async function baixarBackup(quem, botao, log) {
+  if (!S.trip.length) await carregarCert();
+  botao.disabled = true;
+  try {
+    let qy = sb.from('cert_arquivos').select('tripulante_id,caminho,atual').order('id');
+    if (quem) qy = qy.eq('tripulante_id', quem);
+    const { data: arqs, error } = await qy.limit(5000);
+    if (error) throw error;
+    const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
+    const zip = new JSZip(), usados = new Set(), limpa = x => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    let ok = 0, falhou = 0, bytes = 0;
+    for (const a of arqs) {
+      const t = S.trip.find(x => x.id === a.tripulante_id);
+      const pasta = limpa(t ? `${t.cargo} ${t.nome}` : a.tripulante_id);
+      let nome = limpa(a.caminho.split('/').pop().replace(/^[\d-]+_[0-9a-z]+ /i, ''));
+      if (!a.atual) nome = '(versão antiga) ' + nome;
+      let cam = `${pasta}/${nome}`, i = 2;
+      while (usados.has(cam)) cam = `${pasta}/${nome.replace(/(\.[a-z0-9]+)?$/i, ` (${i++})$1`)}`;
+      usados.add(cam);
+      log.textContent = `Baixando ${ok + falhou + 1} de ${arqs.length}… (${(bytes / 1048576).toFixed(0)} MB)`;
+      const { data } = await sb.storage.from('certificados').download(a.caminho);
+      if (data) { zip.file(cam, data); ok++; bytes += data.size; } else falhou++;
+    }
+    log.textContent = 'Montando o .zip…';
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true });
+    const t = quem && S.trip.find(x => x.id === quem);
+    const hoje = R.iso(R.hoje()).split('-').reverse().join('.');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `Backup certificados${t ? ' - ' + limpa(t.nome) : ''} ${hoje}.zip`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    log.textContent = `Pronto: ${ok} arquivo(s), ${(bytes / 1048576).toFixed(0)} MB${falhou ? ` · ${falhou} não baixaram (tente de novo)` : ''}.`;
+  } catch (e) { log.textContent = 'Não deu: ' + (e.message || e); }
+  botao.disabled = false;
+}
+
 async function telaAjustes() {
+  if (S.papel === 'admin' && !S.trip.length) await carregarCert();
   const cfg = S.cfg;
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="t1">Ajustes</div><div class="t2">${esc(S.email || '')}</div></header>
   <div class="cap">NOTIFICAÇÕES NO IPHONE</div>
@@ -1100,7 +1137,11 @@ async function telaAjustes() {
   ${S.papel === 'admin' ? `<div class="cap">PIN DE BORDO</div>
   <div class="card"><div class="form"><div class="muted">PIN de 6 números que a tripulação usa para entrar no app do barco. Ao trocar, os aparelhos conectados saem e pedem o PIN novo (em até 1 hora).</div>
   <input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="PIN novo (6 números)"><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Repita o PIN novo">
-  <button class="btn" id="spin">Trocar PIN de bordo</button></div></div>` : ''}
+  <button class="btn" id="spin">Trocar PIN de bordo</button></div></div>
+  <div class="cap">BACKUP DOS CERTIFICADOS</div>
+  <div class="card"><div class="form"><div class="muted">Baixa um .zip com os PDFs guardados, uma pasta por tripulante. Todos juntos dá uns 330 MB: melhor com Wi-Fi bom, de preferência no notebook. Com internet fraca, baixe um tripulante por vez.</div>
+  <select id="bk-quem"><option value="">Todos os tripulantes</option>${S.trip.map(t => `<option value="${esc(t.id)}">${esc(t.cargo)} ${esc(t.nome)}</option>`).join('')}</select>
+  <button class="btn" id="bk-ir">Baixar .zip</button><div id="bk-log" class="muted"></div></div></div>` : ''}
   <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
   const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
   document.getElementById('spg').onclick = () => salvarCfg('pragas_cert', Object.fromEntries([...$app.querySelectorAll('.pg')].map(i => [i.dataset.k, i.value.trim()])));
@@ -1127,6 +1168,8 @@ async function telaAjustes() {
     document.getElementById('pin1').value = document.getElementById('pin2').value = '';
     toast('PIN de bordo trocado');
   };
+  const bk = document.getElementById('bk-ir');
+  if (bk) bk.onclick = () => baixarBackup(document.getElementById('bk-quem').value, bk, document.getElementById('bk-log'));
   document.getElementById('sair').onclick = sair;
   document.getElementById('push').onclick = ativarPush;
   document.getElementById('imp').onclick = importarPacote;
@@ -1208,7 +1251,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '85 · 10/12';
+const VERSAO_APP = '86 · 10/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
