@@ -52,10 +52,10 @@ def nome_seguro(nome):
     return unicodedata.normalize('NFKD', nome).encode('ascii', 'ignore').decode()
 
 
-def enviar(bucket, caminho, arquivo):
+def enviar(bucket, caminho, arquivo, tipo='application/pdf'):
     with open(arquivo, 'rb') as f:
         r = requests.post(f'{URL}/storage/v1/object/{bucket}/{requests.utils.quote(caminho)}',
-                          headers={'apikey': KEY, 'Authorization': f'Bearer {KEY}', 'Content-Type': 'application/pdf', 'x-upsert': 'true'},
+                          headers={'apikey': KEY, 'Authorization': f'Bearer {KEY}', 'Content-Type': tipo, 'x-upsert': 'true'},
                           data=f, timeout=120)
     if not r.ok:
         raise RuntimeError(f'upload {caminho}: {r.status_code} {r.text[:200]}')
@@ -101,6 +101,57 @@ def trabalhos(hoje):
     return jobs
 
 
+# ---------- listas de tripulantes (DUV) ----------
+DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+
+def listas_pendentes():
+    return get('listas_tripulantes', 'select=id,pedido&status=in.(pedido,gerando)&order=id')
+
+
+def fazer_lista(item):
+    """Gera as listas ANVISA e NORMAM (Word + PDF) com os dados do Supabase. Nada pessoal vai para o log."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import listas
+    from gerar import soffice_pdf
+    lid, ped = item['id'], item['pedido']
+    patch('listas_tripulantes', f'id=eq.{lid}', {'status': 'gerando'})
+    ids = [p['id'] for p in ped['pessoas']]
+    trips = {t['id']: t for t in get('tripulantes', f"select=id,nome,cargo,nacionalidade,cir_numero,nascimento&id=in.({','.join(ids)})")}
+    cirs = {c['tripulante_id']: c for c in get('certificados', f"select=tripulante_id,validade,valor&coluna=eq.V&tripulante_id=in.({','.join(ids)})")}
+    br = lambda iso: dt.date.fromisoformat(iso).strftime('%d/%m/%Y') if iso else ''
+    pessoas = []
+    for p in ped['pessoas']:
+        t = trips.get(p['id'])
+        if not t:
+            continue
+        cir = cirs.get(p['id']) or {}
+        val = br(cir.get('validade')) or (cir.get('valor') or '').strip()
+        pessoas.append({'nome': t['nome'], 'funcao': p.get('funcao') or t['cargo'], 'nacionalidade': (t.get('nacionalidade') or 'BRASILEIRO').upper(),
+                        'nascimento': br(t.get('nascimento')), 'documento': ' – '.join(x for x in [t.get('cir_numero') or '', val] if x),
+                        'embarque': p['embarque'], 'desembarque': p['desembarque']})
+    cab = ped['cab']
+    d = lambda k: dt.date.fromisoformat(cab[k])
+    cmt = next((x['nome'] for x in pessoas if x['funcao'] == 'CMT'), '')
+    base = os.path.dirname(os.path.abspath(__file__))
+    tmp = tempfile.mkdtemp()
+    dia = d('data_doc').strftime('%d.%m.%Y')
+    saidas = {}
+    for tipo, func, nome, extra in [('anvisa', listas.anvisa, f'{dia} Crew List - Padrao Anvisa', {}),
+                                    ('normam', listas.normam, f'{dia} Crew List - Modelo NORMAM', {'local': cab.get('local_normam') or cab['local']})]:
+        arq = os.path.join(tmp, nome + '.docx')
+        func(os.path.join(base, 'modelos', f'lista_{tipo}.docx'), arq,
+             {'porto': cab['porto'], 'data': d('data'), 'procedencia': cab['procedencia'], 'local': cab['local'], 'data_doc': d('data_doc'), 'comandante': cmt, **extra},
+             pessoas)
+        pdf = soffice_pdf(arq, tmp)
+        cam = f'listas/{lid}/{nome_seguro(nome)}'
+        enviar('formularios', cam + '.docx', arq, DOCX)
+        enviar('formularios', cam + '.pdf', pdf)
+        saidas[tipo] = {'docx': cam + '.docx', 'pdf': cam + '.pdf'}
+    patch('listas_tripulantes', f'id=eq.{lid}', {'status': 'pronto', 'arquivos': saidas, 'erro': None})
+    print('lista', lid, 'pronta com', len(pessoas), 'tripulantes')
+
+
 def limpar_entrada():
     """Apaga da pasta temporária entrada/ os arquivos com mais de 1 dia (leituras que ninguém salvou nem descartou)."""
     try:
@@ -119,13 +170,20 @@ def limpar_entrada():
 def main():
     hoje = dt.datetime.now(TZ).date()
     jobs = trabalhos(hoje)
+    lst = listas_pendentes()
     if '--check' in sys.argv:
         limpar_entrada()
         out = os.environ.get('GITHUB_OUTPUT')
         if out:
-            open(out, 'a').write(f"need={'true' if jobs else 'false'}\n")
-        print('trabalhos:', [(str(j[0]), str(j[1]), j[2]) for j in jobs])
+            open(out, 'a').write(f"need={'true' if jobs or lst else 'false'}\n")
+        print('trabalhos:', [(str(j[0]), str(j[1]), j[2]) for j in jobs], 'listas:', len(lst))
         return
+    for item in lst:   # listas de tripulantes primeiro: são rápidas e costumam ser urgentes (DUV)
+        try:
+            fazer_lista(item)
+        except Exception as e:
+            import traceback; traceback.print_exc()
+            patch('listas_tripulantes', f"id=eq.{item['id']}", {'status': 'erro', 'erro': f'{type(e).__name__}: {e}'[:500]})
     if not jobs:
         print('nada a fazer')
         return

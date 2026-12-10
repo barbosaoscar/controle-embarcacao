@@ -411,7 +411,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   const nomeArq = `${String(opc.nome || titulo || 'documento').replace(/[\\/:*?"<>|]+/g, ' - ').trim()}.${e}`;
   // fotos dos seus próprios certificados não giram aqui: girar foto recomprime, e os seus originais ficam intactos
   // opc.salvarGiro: tripulante na própria pasta (com PIN) — quem salva é o servidor, só em PDF
-  const podeGirar = opc.salvarGiro ? e === 'pdf' : (!opc.url && C.S.papel === 'admin' && (e === 'pdf' || !caminho.startsWith(OSCAR + '/')));
+  const podeGirar = opc.salvarGiro ? e === 'pdf' : (!opc.url && !opc.bucket && C.S.papel === 'admin' && (e === 'pdf' || !caminho.startsWith(OSCAR + '/')));
   const ov = document.createElement('div');
   ov.className = 'visor';
   ov.innerHTML = `<div class="visor-topo"><button class="link" id="vz-fechar" style="color:#fff;font-size:16px">‹ Fechar</button>
@@ -431,7 +431,7 @@ export async function verArquivo(caminho, titulo, opc = {}) {
   window.addEventListener('popstate', fechar);
   let data = null, error = null;
   if (opc.url) { try { const r = await fetch(opc.url); if (!r.ok) throw new Error('link expirado, atualize a página'); data = await r.blob(); } catch (e) { error = e; } }
-  else ({ data, error } = await C.sb.storage.from('certificados').download(caminho));
+  else ({ data, error } = await C.sb.storage.from(opc.bucket || 'certificados').download(caminho));
   if (error || !data) { ov.querySelector('#vz-corpo').innerHTML = `<div class="visor-msg">Não abriu: ${esc(error?.message || 'arquivo não encontrado')}</div>`; return; }
   const original = new Uint8Array(await data.arrayBuffer());
   let bytes = original, blob, url;

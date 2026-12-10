@@ -10,6 +10,7 @@ import * as CP from './capa.js';
 import * as PZ from './pasta.js';
 import * as AS from './assinaturas.js';
 import * as EN from './encerrar.js';
+import * as LS from './listas.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -25,6 +26,7 @@ queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, co
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
+queueMicrotask(() => LS.initListas({ sb, R, esc, toast, app: $app, S, carregarCert, escalaLista, dispararGerador, verArquivo: TC.verArquivo }));
 queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function toast(msg, ms = 2600) { const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
@@ -166,7 +168,7 @@ async function rotear(manter = false) {
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas() };
   await (telas[r] || telaInicio)();
   if (manter) window.scrollTo(0, y0);   // marcou algo: continua de onde estava
 }
@@ -984,7 +986,7 @@ async function telaTripulantes() {
   const linha = t => `<div class="item"><span class="pill n">${esc(t.cargo)}</span><a class="tx" style="text-decoration:none;color:inherit" href="#tripform/${encodeURIComponent(t.id)}"><div class="a">${esc(t.nome)}</div><div class="b">Turma ${esc(t.turma || '')}${t.pendencias ? ' · ' + esc(t.pendencias) : ''} · editar</div></a><label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" data-t="${esc(t.id)}" ${t.a_bordo ? 'checked' : ''}> a bordo</label></div>`;
   const bd = S.papel === 'bordo';
   $app.innerHTML = `<div class="wrap"><header class="hdr ${bd ? 'red' : ''}">${bd ? '' : '<a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>'}<div class="t1" style="margin-top:6px">${bd ? 'Tripulação' : 'Tripulantes'}</div><div class="t2">Marque quem está a bordo (embarque e desembarque)${bd ? '' : ': isso define quem entra nos formulários'}</div>
-    <div style="margin-top:12px"><a class="btn sm" style="background:#fff;color:${bd ? 'var(--red)' : 'var(--navy)'}" href="#tripform/novo">+ Novo tripulante</a></div></header>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><a class="btn sm" style="background:#fff;color:${bd ? 'var(--red)' : 'var(--navy)'}" href="#tripform/novo">+ Novo tripulante</a><a class="btn sm" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6)" href="#listas">📋 Listas de tripulantes (DUV)</a></div></header>
   <div class="cap">A bordo (${bordo.length})</div>
   <div class="card">${bordo.map(linha).join('') || '<div class="vazio">Ninguém marcado a bordo.</div>'}</div>
   ${desemb.length ? `<div class="cap">Desembarcados / outras turmas (${desemb.length})</div><div class="card">${desemb.map(linha).join('')}</div>` : ''}
@@ -1009,6 +1011,8 @@ async function telaTripForm(id) {
     ${docs ? `<div style="flex:1;min-width:0"><label>Nascimento</label><input id="f-nasc" type="date" value="${v('nascimento')}"></div>` : ''}</div>
     ${docs ? `<div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>CPF</label><input id="f-cpf" value="${v('cpf')}" inputmode="numeric"></div>
     <div style="flex:1;min-width:0"><label>RG</label><input id="f-rg" value="${v('rg')}"></div></div>` : `<div class="muted">CPF: ${esc(t.cpf_mascarado || '—')}</div>`}
+    ${docs ? `<div style="display:flex;gap:10px"><div style="flex:1;min-width:0"><label>Nacionalidade</label><input id="f-nac" value="${v('nacionalidade') || 'BRASILEIRO'}"></div>
+    <div style="flex:1;min-width:0"><label>Nº de inscrição (CIR)</label><input id="f-cirn" value="${v('cir_numero')}" placeholder="ex.: 381P2003009157"></div></div>` : ''}
     <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="f-bordo" ${t.a_bordo ? 'checked' : ''} style="width:auto;height:auto"> Está a bordo agora</label>
     <button class="btn" id="f-salvar">${novo ? 'Cadastrar' : 'Salvar'}</button>
     ${novo ? '' : t.ativo === false ? '<button class="btn ghost" id="f-reativar">Voltou para a turma (reativar)</button>' : '<button class="btn ghost" id="f-desemb">Desembarcou de vez / saiu da turma</button>'}
@@ -1021,7 +1025,7 @@ async function telaTripForm(id) {
     if (nome.split(' ').length < 2) return toast('Escreva o nome completo');
     const dados = { nome, nome_curto: document.getElementById('f-curto').value.trim() || null, cargo: document.getElementById('f-cargo').value, categoria: document.getElementById('f-cat').value.trim() || null, turma: document.getElementById('f-turma').value.trim() || 'B',
       a_bordo: document.getElementById('f-bordo').checked };
-    if (docs) Object.assign(dados, { nascimento: document.getElementById('f-nasc').value || null, cpf: document.getElementById('f-cpf').value.trim() || null, rg: document.getElementById('f-rg').value.trim() || null });
+    if (docs) Object.assign(dados, { nacionalidade: document.getElementById('f-nac').value.trim().toUpperCase() || 'BRASILEIRO', cir_numero: document.getElementById('f-cirn').value.trim().toUpperCase() || null, nascimento: document.getElementById('f-nasc').value || null, cpf: document.getElementById('f-cpf').value.trim() || null, rg: document.getElementById('f-rg').value.trim() || null });
     let r;
     if (novo) {
       let nid = slug(nome), k = 2; while (S.tripTodos.some(x => x.id === nid)) nid = slug(nome) + '-' + k++;
@@ -1191,7 +1195,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '79 · 10/12';
+const VERSAO_APP = '80 · 10/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
