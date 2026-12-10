@@ -1078,7 +1078,7 @@ async function baixarBackup(quem, botao, log) {
   if (!S.trip.length) await carregarCert();
   botao.disabled = true;
   try {
-    let qy = sb.from('cert_arquivos').select('tripulante_id,caminho,atual').order('id');
+    let qy = sb.from('cert_arquivos').select('*').order('id');
     if (quem) qy = qy.eq('tripulante_id', quem);
     const { data: arqs, error } = await qy.limit(5000);
     if (error) throw error;
@@ -1087,9 +1087,10 @@ async function baixarBackup(quem, botao, log) {
     let ok = 0, falhou = 0, bytes = 0;
     for (const a of arqs) {
       const t = S.trip.find(x => x.id === a.tripulante_id);
-      const pasta = limpa(t ? `${t.cargo} ${t.nome}` : a.tripulante_id);
-      let nome = limpa(a.caminho.split('/').pop().replace(/^[\d-]+_[0-9a-z]+ /i, ''));
-      if (!a.atual) nome = '(versão antiga) ' + nome;
+      // mesma organização da pasta do tripulante: A) CIR e ASO, C) Documentos Marinha, E) Certificados NR…
+      let pasta, nome;
+      if (t) ({ pasta, nome } = TC.caminhoPadrao(a, t));
+      else { pasta = limpa(a.tripulante_id); nome = limpa(a.caminho.split('/').pop()); }
       let cam = `${pasta}/${nome}`, i = 2;
       while (usados.has(cam)) cam = `${pasta}/${nome.replace(/(\.[a-z0-9]+)?$/i, ` (${i++})$1`)}`;
       usados.add(cam);
@@ -1139,7 +1140,7 @@ async function telaAjustes() {
   <input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="PIN novo (6 números)"><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Repita o PIN novo">
   <button class="btn" id="spin">Trocar PIN de bordo</button></div></div>
   <div class="cap">BACKUP DOS CERTIFICADOS</div>
-  <div class="card"><div class="form"><div class="muted">Baixa um .zip com os PDFs guardados, uma pasta por tripulante. Todos juntos dá uns 330 MB: melhor com Wi-Fi bom, de preferência no notebook. Com internet fraca, baixe um tripulante por vez.</div>
+  <div class="card"><div class="form"><div class="muted">Baixa um .zip com todos os PDFs guardados (inclusive versões antigas), uma pasta por tripulante, separada em Marinha, NR, Bram, Petrobras… Todos juntos dá uns 330 MB: melhor com Wi-Fi bom, de preferência no notebook. Com internet fraca, baixe um tripulante por vez.</div>
   <select id="bk-quem"><option value="">Todos os tripulantes</option>${S.trip.map(t => `<option value="${esc(t.id)}">${esc(t.cargo)} ${esc(t.nome)}</option>`).join('')}</select>
   <button class="btn" id="bk-ir">Baixar .zip</button><div id="bk-log" class="muted"></div></div></div>` : ''}
   <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
@@ -1251,7 +1252,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '86 · 10/12';
+const VERSAO_APP = '87 · 10/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
