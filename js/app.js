@@ -72,13 +72,14 @@ async function carregarBase() {
     const [cfg, emb, feitos] = await Promise.all([
       sb.from('config').select('*'),
       sb.from('embarques').select('*').order('inicio'),
-      sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
+      sb.from('rotinas_feitas').select('rotina_id,data_ref,feito_em,turma').gte('data_ref', R.iso(R.addDias(R.hoje(), -90))),
     ]);
     S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
     R.definirProximas(S.cfg.periodicas);
     S.ajustes = emb.data || [];
     S.feitos = new Set((feitos.data || []).map(f => f.rotina_id + '@' + f.data_ref));
     S.feitoEm = Object.fromEntries((feitos.data || []).filter(f => f.feito_em).map(f => [f.rotina_id + '@' + f.data_ref, f.feito_em]));
+    S.turmaDe = Object.fromEntries((feitos.data || []).filter(f => f.turma).map(f => [f.rotina_id + '@' + f.data_ref, f.turma]));
   }
 }
 // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas
@@ -141,7 +142,8 @@ function desenharNav(rota) {
   $nav.classList.toggle('dois', lista === NAV_BORDO);
   $nav.innerHTML = lista.map(([id, nome, svg]) => `<a href="#${id}" class="${rota === id ? 'on' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>${nome}</a>`).join('');
 }
-async function rotear() {
+async function rotear(manter = false) {
+  const y0 = window.scrollY;
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
   if (PAGINA_PASTA) return;
@@ -162,9 +164,10 @@ async function rotear() {
   }
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
-  window.scrollTo(0, 0);
+  if (!manter) window.scrollTo(0, 0);
   const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais };
-  (telas[r] || telaInicio)();
+  await (telas[r] || telaInicio)();
+  if (manter) window.scrollTo(0, y0);   // marcou algo: continua de onde estava
 }
 window.addEventListener('hashchange', rotear);
 
@@ -275,7 +278,7 @@ async function marcarPeriodica(o, padrao) {
   if (!feito) return;
   const prox = R.iso(R.addMeses(R.d(feito), o.meses));
   await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: feito, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });   // histórico (vai para formulários e passagem de serviço)
-  if (await salvarProxima(o.id, prox)) { toast(`Feita em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(); }
+  if (await salvarProxima(o.id, prox)) { toast(`Feita em ${R.br(R.d(feito))} · próxima ${R.br(R.d(prox))}`); rotear(true); }
 }
 const ultimaFeita = r => R.addMeses(R.proximaDe(r), -r.meses);
 const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
@@ -283,10 +286,12 @@ const alterarData = o => marcarPeriodica(o, R.iso(ultimaFeita(o)));
 async function marcarMensal(o, padrao) {
   const feito = await pedirData(o.titulo, 'Em que dia foi realizado?', padrao || R.iso(R.hoje()));
   if (!feito) return;
-  const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: R.iso(o.data), feito_em: feito }, { onConflict: 'rotina_id,data_ref' });
+  // data num dia de folga (desembarcado): quem fez foi a Turma A
+  const turma = R.estadoDia(R.d(feito), escalaLista()) === 'bordo' ? null : 'A';
+  const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: R.iso(o.data), feito_em: feito, turma }, { onConflict: 'rotina_id,data_ref' });
   if (error) return toast('Não consegui salvar: ' + error.message);
-  S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito;
-  toast('Realizado em ' + R.br(R.d(feito))); rotear();
+  S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito; (S.turmaDe ||= {})[o.chave] = turma;
+  toast(turma ? `Realizado pela Turma A em ${R.br(R.d(feito))} (você estava de folga)` : 'Realizado em ' + R.br(R.d(feito))); rotear(true);
 }
 async function marcar(o, el) {
   if (o.periodica) return marcarPeriodica(o);
@@ -294,21 +299,21 @@ async function marcar(o, el) {
   const dt = R.iso(o.data);
   if (S.feitos.has(o.chave)) {
     await sb.from('rotinas_feitas').delete().eq('rotina_id', o.id).eq('data_ref', dt);
-    S.feitos.delete(o.chave);
+    S.feitos.delete(o.chave); if (S.turmaDe) delete S.turmaDe[o.chave];
   } else {
     const feito = R.iso(R.hoje());
     const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: o.id, data_ref: dt, feito_em: feito }, { onConflict: 'rotina_id,data_ref' });
     if (error) return toast('Não consegui salvar: ' + error.message);
     S.feitos.add(o.chave); (S.feitoEm ||= {})[o.chave] = feito;
   }
-  rotear();
+  rotear(true);
 }
 function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
-  const quando = o.feito && S.feitoEm?.[o.chave] ? 'realizado em ' + R.br(R.d(S.feitoEm[o.chave]), false) : R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
+  const quando = o.feito && S.feitoEm?.[o.chave] ? (S.turmaDe?.[o.chave] === 'A' ? 'feito pela Turma A em ' : 'realizado em ') + R.br(R.d(S.feitoEm[o.chave]), false) : R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
   const extra = [o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
+  const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">corrigir data feita</button>` : o.mensal && !o.turmaA ? `<button class="link" data-altdata="${esc(o.chave)}">lançar com data</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
@@ -1166,7 +1171,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '71 · 09/12';
+const VERSAO_APP = '72 · 09/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
