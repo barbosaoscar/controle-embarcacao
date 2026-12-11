@@ -5,7 +5,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const resp = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } });
 const b64 = (buf: ArrayBuffer) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
-const jsonDe = (t: string) => { const a = t.indexOf('{'), b = t.lastIndexOf('}'); return JSON.parse(t.slice(a, b + 1)); };
+// a IA às vezes manda uma lista como texto JSON: aceita os dois jeitos
+const lista = (v: any): any[] => { if (Array.isArray(v)) return v; if (typeof v === 'string') { try { const j = JSON.parse(v); return Array.isArray(j) ? j : (j && typeof j === 'object' ? [j] : []); } catch { return v.trim() ? [v] : []; } } return v && typeof v === 'object' ? [v] : []; };
 
 // Resposta sempre por "ferramenta": a API garante um objeto válido (sem JSON quebrado por aspas de polegada ou corte).
 async function ia(chave: string, modelo: string, content: unknown, schema: Record<string, unknown>, max = 4000) {
@@ -62,7 +63,7 @@ Deno.serve(async (req) => {
     }
     blocos.push({ type: 'text', text: IDENT + (texto ? `\n\nO que o Imediato escreveu: "${String(texto).slice(0, 300)}"` : '') });
     const lido = await ia(chave, leve, blocos, S_ID, 3000);
-    const objs = (lido.itens || [lido]).filter((o: any) => o && o.o_que_e).slice(0, 6);
+    const objs = lista(lido.itens ?? lido).map((o: any) => ({ ...o, nomes: lista(o.nomes), termos: lista(o.termos) })).filter((o: any) => o && o.o_que_e).slice(0, 6);
 
     // 2. buscar no catálogo (banco, sem IA), separado por objeto
     let errBusca = '';
@@ -83,10 +84,10 @@ Deno.serve(async (req) => {
     let ord: any = { objetos: [] };
     if (blocosTxt) ord = await ia(chave, leve, [{ type: 'text', text: `Para cada OBJETO abaixo há candidatos do catálogo. Ordene os candidatos de cada objeto do MAIS para o MENOS provável (só os que fazem sentido, até 12 por objeto). Se a obs. de um bloqueado indicar o código substituto, diga no motivo. Motivos curtos, em português. Use a ferramenta "resposta".\n\n${blocosTxt}` }], S_ORD, 4000);
     const grupos = objs.map((id: any, k: number) => {
-      const lista = listas[k], o = (ord.objetos || []).find((x: any) => x.objeto === k + 1) || { ordem: [] };
+      const cands = listas[k], o = lista(ord.objetos).find((x: any) => Number(x.objeto) === k + 1) || { ordem: [] };
       const usados = new Set<number>();
-      const itens = (o.ordem || []).filter((x: any) => lista[x.n - 1] && !usados.has(x.n) && usados.add(x.n)).map((x: any) => ({ ...lista[x.n - 1], motivo: x.motivo }));
-      lista.forEach((c, i) => { if (!usados.has(i + 1)) itens.push({ ...c, motivo: '', fraco: true }); });
+      const itens = lista(o.ordem).map((x: any) => ({ ...x, n: Number(x.n) })).filter((x: any) => cands[x.n - 1] && !usados.has(x.n) && usados.add(x.n)).map((x: any) => ({ ...cands[x.n - 1], motivo: x.motivo }));
+      cands.forEach((c, i) => { if (!usados.has(i + 1)) itens.push({ ...c, motivo: '', fraco: true }); });
       return { identificacao: id, itens };
     });
     await fim({ status: 'pronto', grupos });
