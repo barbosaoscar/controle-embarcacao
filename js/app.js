@@ -18,6 +18,7 @@ import * as SG from './salvatagem.js';
 import * as CI from './cir.js';
 import * as PS from './passagem.js';
 import * as FL from './fluig.js';
+import * as ENF from './enfermaria.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -33,6 +34,7 @@ queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, co
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
+queueMicrotask(() => ENF.initEnfermaria({ sb, R, esc, toast, app: $app, ocorrencias: ocorrenciasRelevantes }));
 queueMicrotask(() => FL.initFluig({ sb, R, esc, toast, app: $app }));
 queueMicrotask(() => PS.initPassagem({ sb, R, esc, toast, app: $app, S, ocorrencias: ocorrenciasRelevantes, lembretes: () => lembretes() }));
 queueMicrotask(() => CI.initCir({ sb, R, esc, toast, app: $app, S, verArquivo: TC.verArquivo }));
@@ -185,9 +187,9 @@ async function rotear(manter = false) {
     return telaBordo();
   }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) $app.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria };
   await (telas[r] || telaInicio)();
   if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
   else { const ir = (location.hash.slice(1) || '').split('/')[2]; if (ir) document.getElementById('sec-' + ir)?.scrollIntoView(); }   // ex.: #tripulante/x/pes
@@ -1118,7 +1120,7 @@ function telaMais() {
   const T = (ic, nm, href, tag = '', cls = '') => `<a class="tile ${href ? '' : 'soon'}" ${href ? `href="${href}"` : ''} data-soon="${href ? '' : nm}">${tag ? `<span class="tag ${cls}">${tag}</span>` : ''}<span class="ic">${ic}</span><span class="nm">${nm}</span></a>`;
   const g = (t, items) => `<div class="cap">${t}</div><div class="grid4">${items.join('')}</div>`;
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
-  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Passagem de serviço', '#passagem'), T('🛒', 'Lista de compras · Caça Fluig', '#fluig'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
+  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Passagem de serviço', '#passagem'), T('🛒', 'Lista de compras · Caça Fluig', '#fluig'), T('🩺', 'Enfermaria · pedido de medicamentos', '#enfermaria'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
   ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('🛟', 'Segurança e Salvatagem', '#salvatagem'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais'), T('📰', 'Notícias offshore', '#noticias'), T('📑', 'Contrato', '#contrato')])}
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
@@ -1309,7 +1311,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '104 · 11/12';
+const VERSAO_APP = '105 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
