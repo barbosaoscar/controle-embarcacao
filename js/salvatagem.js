@@ -1,6 +1,7 @@
 // Livro de Segurança e Salvatagem (planilha mantida pelos OQNs): o Imediato importa o Excel e o app
 // junta todas as validades (EEBD, extintores, roupas de bombeiro, coletes, boias, balsas, EPIRB/SART…)
 // para programar trocas de material e certificações com antecedência.
+import { lerObs, editarObs } from './passagem.js';
 let C;   // { sb, R, esc, toast, app, S }
 export function initSalvatagem(ctx) { C = ctx; }
 
@@ -84,9 +85,10 @@ let aberto = null;
 
 export async function telaSalvatagem() {
   const { sb, R, esc, toast } = C;
-  const [{ data, error }, cfg] = await Promise.all([
+  const [{ data, error }, cfg, obs] = await Promise.all([
     sb.from('seg_validades').select('id,aba,item,tipo,validade').order('validade').limit(5000),
     sb.from('config').select('valor').eq('chave', 'livro_seg_import').maybeSingle(),
+    lerObs().catch(() => ({})),
   ]);
   const hoje = R.iso(R.hoje()), lim = R.iso(R.addDias(R.hoje(), 120));
   const l = data || [];
@@ -97,7 +99,8 @@ export async function telaSalvatagem() {
   const venc = gs.filter(g => g.val < hoje), prox = gs.filter(g => g.val >= hoje && g.val <= lim), depois = gs.filter(g => g.val > lim);
   const linha = (g, cor) => { const k = `${g.aba}|${g.tipo}|${g.mes}`; return `<button class="item" data-g="${esc(k)}" style="width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);align-items:flex-start">
       <div style="min-width:64px;font-weight:700;color:${cor}">${mesAno(g.val)}</div><div class="tx"><div class="a">${esc(g.aba)} — ${g.itens.length} ${g.itens.length > 1 ? 'itens' : 'item'}</div><div class="b">${esc(g.tipo)}</div>
-      ${aberto === k ? `<div class="b" style="margin-top:6px;white-space:normal">${g.itens.map(i => `• ${esc(i.item)} <span class="muted">(${R.br(R.d(i.validade))})</span>`).join('<br>')}</div>` : ''}</div></button>`; };
+      ${obs['seg:' + k] ? `<div class="not-nota" style="margin-top:4px">📝 ${esc(obs['seg:' + k])}</div>` : ''}
+      ${aberto === k ? `<div style="margin-top:6px"><span class="link" data-obs="${esc(k)}" style="font-size:13px">📝 ${obs['seg:' + k] ? 'editar observação' : 'pôr observação (vai para a passagem de serviço)'}</span></div><div class="b" style="margin-top:6px;white-space:normal">${g.itens.map(i => `• ${esc(i.item)} <span class="muted">(${R.br(R.d(i.validade))})</span>`).join('<br>')}</div>` : ''}</div></button>`; };
   const bloco = (tit, arr, cor, vazio) => `<div class="cap">${tit}</div><div class="card">${arr.length ? arr.map(g => linha(g, cor)).join('') : `<div class="muted" style="padding:12px 16px">${vazio}</div>`}</div>`;
   const imp = cfg.data?.valor;
   C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>
@@ -112,6 +115,11 @@ export async function telaSalvatagem() {
     ${bloco('🟠 VENCEM NOS PRÓXIMOS 4 MESES — PROGRAMAR', prox, '#E09A00', 'Nada vencendo nos próximos 4 meses.')}
     ${bloco('PRÓXIMOS', depois.slice(0, 40), 'var(--mut)', '—')}`}
     <div style="height:16px"></div></div>`;
+  C.app.querySelectorAll('[data-obs]').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    const r = await editarObs('seg:' + b.dataset.obs, b.dataset.obs.replace(/\|/g, ' — '), obs['seg:' + b.dataset.obs]);
+    if (r !== null) { const y = C.app.scrollTop; await telaSalvatagem(); C.app.scrollTo(0, y); }
+  });
   C.app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { aberto = aberto === b.dataset.g ? null : b.dataset.g; const y = C.app.scrollTop; telaSalvatagem().then(() => C.app.scrollTo(0, y)); });
   document.getElementById('ls-arq').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;

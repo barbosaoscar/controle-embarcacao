@@ -114,7 +114,7 @@ export const ROTINAS = [
   // Treinamentos mensais: mesma regra de mês (prazo no fim do mês ou no desembarque); pergunta a data e se o bote desceu
   { id: 'treino-bote', titulo: 'Treinamento mensal do bote de resgate', tipo: 'mensal_bram', grupo: 'Treinamentos mensais', bote: true },
   // Final do embarque (véspera do desembarque)
-  { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque' },
+  { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque', rota: 'passagem' },
   { id: 'tbt-embarque', titulo: 'TBT novos procedimentos do embarque', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-coz', titulo: 'Lançar pratos extras – cozinheiros', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-reemb', titulo: 'Lançar pratos extras para reembolso', tipo: 'fim', grupo: 'Final do embarque' },
