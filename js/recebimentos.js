@@ -227,7 +227,7 @@ export async function finalizarXlsx(JSZip, buf, { colunas, principal, ordem = []
       const linhas = [...ordem].sort((a, b) => a.linha - b.linha);
       const ultima = linhas.length ? linhas[linhas.length - 1].linha : cols.cab;
       const ancora = l => {
-        let a = cols.cab;
+        let a = linhas.length ? ultima : cols.cab;
         for (let i = linhas.length - 1; i >= 0; i--) if (linhas[i].data_envio && l.data_envio && linhas[i].data_envio <= l.data_envio) { a = linhas[i].linha; break; }
         if (!l.data_envio) a = ultima;
         for (const [r1, r2] of mescl) if (a >= r1 && a < r2) a = r2;   // não corta um grupo mesclado
@@ -326,8 +326,11 @@ const chaveP = p => `${p.codigo}|${p.data_envio || ''}`;
 export async function importarBase(buf, nomeArq, log = () => { }) {
   const { sb } = C;
   const XLSX = await import(SHEETJS);
-  const { linhas, colunas, principal } = lerRequisicoes(XLSX, buf);
-  if (!linhas.length) throw new Error('Não achei a coluna "Numero Fluig" nesta planilha.');
+  const { linhas: todas, colunas, principal } = lerRequisicoes(XLSX, buf);
+  if (!todas.length) throw new Error('Não achei a coluna "Numero Fluig" nesta planilha.');
+  // o app só precisa dos últimos 12 meses (ligar DTM: até 12 meses; pedido repetido: 3 meses). O arquivo inteiro fica guardado.
+  const corte = isoMenosMeses(new Date().toISOString().slice(0, 10), 12);
+  const linhas = todas.filter(l => l.data_envio && l.data_envio >= corte);
   log('Guardando o arquivo…');
   const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const up = await sb.storage.from('compras').upload(ARQ_REQ, new Blob([buf], { type: tipo }), { upsert: true, contentType: tipo }); if (up.error) throw up.error;
@@ -349,8 +352,8 @@ export async function importarBase(buf, nomeArq, log = () => { }) {
     }
   }
   if (ja.length) await sb.from('req_pedidos').delete().in('id', ja.map(p => p.id));
-  await sb.from('config').upsert({ chave: 'enf_req_import', valor: { em: new Date().toISOString(), arquivo: nomeArq, linhas: linhas.length, colunas, principal } });
-  return { linhas: linhas.length, juntados: ja.length };
+  await sb.from('config').upsert({ chave: 'enf_req_import', valor: { em: new Date().toISOString(), arquivo: nomeArq, linhas: todas.length, recentes: linhas.length, desde: corte, colunas, principal } });
+  return { linhas: todas.length, recentes: linhas.length, juntados: ja.length };
 }
 // Lança pedidos feitos pelo app (Enfermaria, foto) — entram na planilha finalizada.
 export async function lancarPedidos(itens) {
@@ -380,7 +383,7 @@ function secaoPedidos(el, d, emb) {
   const req = d.cfg.enf_req_import;
   const pend = d.itens.filter(i => i.confirmada && !i.removido && i.req_id && !i.aplicado_em && d.ligacao.get(i.id));
   el.innerHTML = `<div class="cap">PLANILHA DE PEDIDOS</div><div class="card"><div class="form" style="padding-bottom:12px">
-      <div style="margin-bottom:6px">${req ? `<b>${esc(req.arquivo || 'planilha')}</b> · ${req.linhas} pedidos · enviada ${new Date(req.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })} ${noEmbarque(req.em, emb) ? '✅' : '⚠️ embarque anterior'}` : 'Nenhuma planilha ainda.'}</div>
+      <div style="margin-bottom:6px">${req ? `<b>${esc(req.arquivo || 'planilha')}</b> · ${req.linhas} pedidos${req.recentes != null ? ` (o app usa os ${req.recentes} dos últimos 12 meses)` : ''} · enviada ${new Date(req.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })} ${noEmbarque(req.em, emb) ? '✅' : '⚠️ embarque anterior'}` : 'Nenhuma planilha ainda.'}</div>
       ${d.apps.length ? `<div class="muted">+ <b>${d.apps.length}</b> lançamento(s) do app ainda fora da planilha <button class="link" id="rc-verapp" style="font-size:13px">${verApp ? 'esconder' : 'ver'}</button></div>` : ''}
       ${verApp ? `<div style="margin:6px 0">${d.apps.map(p => `<div class="item" style="padding:6px 0"><div class="tx"><div class="a" style="font-size:13px">${esc(p.codigo)} · ${esc(String(p.item || '').slice(0, 60))}</div><div class="b">${esc(p.quantidade || '')} · ${brD(p.data_envio)}${p.origem ? ' · ' + esc(p.origem) : ''}</div></div><button class="link" data-xapp="${p.id}" style="color:var(--red2);font-size:12px">excluir</button></div>`).join('')}</div>` : ''}
       ${pend.length ? `<div class="muted">+ <b>${pend.length}</b> recebido(s) de DTM confirmada para marcar</div>` : ''}
