@@ -11,6 +11,8 @@ import * as PZ from './pasta.js';
 import * as AS from './assinaturas.js';
 import * as EN from './encerrar.js';
 import * as LS from './listas.js';
+import * as BD from './bandeiras.js';
+import * as NT from './noticias.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -26,6 +28,7 @@ queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, co
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
+queueMicrotask(() => NT.initNoticias({ sb, R, esc, toast, app: $app }));
 queueMicrotask(() => LS.initListas({ sb, R, esc, toast, app: $app, S, carregarCert, escalaLista, dispararGerador, verArquivo: TC.verArquivo }));
 queueMicrotask(() => SV.initServicos({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, aBordo: iso => R.estadoDia(R.d(iso), escalaLista()) === 'bordo', indicados: servicosIndicados }));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -171,9 +174,9 @@ async function rotear(manter = false) {
     return telaBordo();
   }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) window.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas() };
+  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias };
   await (telas[r] || telaInicio)();
   if (manter) window.scrollTo(0, y0);   // marcou algo: continua de onde estava
 }
@@ -334,8 +337,13 @@ function ligarChecks(occ) {
   $app.querySelectorAll('[data-altdata]').forEach(b => b.onclick = () => { const o = occ.find(x => x.chave === b.dataset.altdata); return o.periodica ? alterarData(o) : marcarMensal(o, S.feitoEm?.[o.chave]); });
 }
 // ---------- Calendário da semana no Início: cor do dia = situação do navio; pontinhos = o que foi feito ----------
-const CAT_FEITO = { mensal: { cor: '#7B4FD0', nome: 'Formulário mensal' }, semanal: { cor: '#2F7FD8', nome: 'Formulário semanal' }, rotina: { cor: '#E09A00', nome: 'Rotinas (lubrificação, certificações…)' }, servico: { cor: '#2F9E44', nome: 'Serviço realizado' }, residuo: { cor: '#8B5E3C', nome: 'Descarte de resíduo' } };
+const CAT_FEITO = { mensal: { cor: '#7B4FD0', nome: 'Formulário mensal' }, semanal: { cor: '#2F7FD8', nome: 'Formulário semanal' }, rotina: { cor: '#E09A00', nome: 'Rotinas (lubrificação, certificações…)' }, servico: { cor: '#2F9E44', nome: 'Serviço realizado' }, residuo: { cor: '#8B5E3C', nome: 'Descarte de resíduo' }, bandeira: { cor: '#D4A017', nome: '🚩 Embandeiramento' }, lembrete: { cor: '#D6336C', nome: '🔔 Lembrete' } };
 function catRotina(r) { return r?.tipo === 'mensal_bram' && !r.bote ? 'mensal' : r?.tipo === 'sexta' && (r.form || r.codigo) ? 'semanal' : 'rotina'; }
+// Lembretes do próprio app (aparecem no calendário e no Início 2 dias antes). Guardados em config 'lembretes'.
+const LEMBRETES_INICIAIS = [{ id: 'cir-embarques', data: '2026-12-11', texto: 'Backup dos embarques da CIR: na minha pasta, "CIR" e separado "CIR - Embarques"; gerar o Anexo 1S preenchido (mandar o modelo do Anexo 1S para o Claude)' }];
+const lembretes = () => S.cfg.lembretes || LEMBRETES_INICIAIS;
+async function salvarLembretes(l) { const { error } = await sb.from('config').upsert({ chave: 'lembretes', valor: l }); if (error) return toast(error.message); S.cfg.lembretes = l; }
+
 async function calendarioSemana(occ) {
   const el = document.getElementById('cal-semana'); if (!el) return;
   const h = R.hoje(), mes = !!S.calMes;
@@ -359,6 +367,8 @@ async function calendarioSemana(occ) {
   // dia no calendário = dia em que foi realizada (quadradinho = dia programado; "alterar" = dia escolhido)
   (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : '') + (f.dados && 'agua' in f.dados ? (f.dados.agua ? ' · bote na água' : ' · bote não desceu') : ''), rf: f }); });
   (sv.data || []).forEach(x => add(x.data, { cat: x.categoria === 'Descarte de resíduos' ? 'residuo' : 'servico', titulo: x.titulo, sv: x.id }));
+  lembretes().filter(l => !l.feito).forEach(l => add(l.data, { cat: 'lembrete', titulo: l.texto, lb: l.id }));
+  BD.embandeiramentosEntre(de, ate, S.cfg.dia_maritimo).forEach(b => add(b.iso, { cat: 'bandeira', titulo: `${b.tipoNome}: ${b.nome}`, sub: b.como + (b.confirmar ? ' · confirmar a data divulgada pela DPC' : '') }));
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
   const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
@@ -372,10 +382,18 @@ async function calendarioSemana(occ) {
     ${grade}
     <div style="text-align:right;margin:2px 0 4px"><button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
-      ${lista.length ? lista.map((x, i) => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i><span style="flex:1">${esc(x.titulo)}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}</div>
+      ${lista.length ? lista.map((x, i) => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i><span style="flex:1">${esc(x.titulo)}${x.sub ? `<br><span class="muted" style="font-size:12px">${esc(x.sub)}</span>` : ''}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : x.lb ? `<button class="link" data-lbok="${esc(x.lb)}" style="font-size:12px">concluir</button>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}
+      <div style="text-align:right;margin-top:4px"><button class="link" id="cs-lemb" style="font-size:12px">＋ Lembrete neste dia</button></div></div>
     <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
     <div class="legenda-sit">${SV.legendaSituacoes().map(c => `<span><i style="background:${c.bg}">${c.ic}</i>${c.nome}</span>`).join('')}</div>`;
   el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
+  el.querySelector('#cs-lemb').onclick = async () => {
+    const t = prompt(`Lembrete para ${R.br(R.d(sel))} (aparece no Início 2 dias antes):`, ''); if (!t?.trim()) return;
+    await salvarLembretes([...lembretes(), { id: Date.now().toString(36), data: sel, texto: t.trim() }]); calendarioSemana(occ);
+  };
+  el.querySelectorAll('[data-lbok]').forEach(b => b.onclick = async () => {
+    await salvarLembretes(lembretes().map(l => l.id === b.dataset.lbok ? { ...l, feito: R.iso(R.hoje()) } : l)); toast('Lembrete concluído'); calendarioSemana(occ);
+  });
   el.querySelectorAll('[data-desm]').forEach(b => b.onclick = async () => {
     const x = lista[+b.dataset.desm], f = x.rf, r = R.ROTINAS.find(z => z.id === f.rotina_id);
     if (!confirm(`Desmarcar "${x.titulo}"?\nEla volta a aparecer como pendente.`)) return;
@@ -411,6 +429,19 @@ async function avisosInicio(atual) {
   const velha = k => !S.cfg[k]?.em || S.cfg[k].em.slice(0, 10) < ini;
   if (velha('navio_import')) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit"><span style="font-size:20px">📑</span><div class="tx"><div class="a">Importar a planilha de certificados do barco</div><div class="b">ainda não importada neste embarque</div></div><span class="link">Abrir ›</span></a>`);
   if (velha('manuais_import')) av.push(`<a class="item" href="#manuais" style="text-decoration:none;color:inherit"><span style="font-size:20px">📘</span><div class="tx"><div class="a">Importar a planilha de procedimentos</div><div class="b">ainda não importada neste embarque</div></div><span class="link">Abrir ›</span></a>`);
+  // embandeiramento hoje ou nos próximos 2 dias (dá tempo de separar as bandeiras)
+  const hj = R.iso(R.hoje());
+  BD.embandeiramentosEntre(hj, R.iso(R.addDias(R.hoje(), 2)), S.cfg.dia_maritimo).forEach(b => {
+    const n = R.difDias(R.hoje(), R.d(b.iso));
+    av.push(`<div class="item" style="align-items:flex-start"><span style="font-size:20px">🚩</span><div class="tx"><div class="a">${n === 0 ? 'Hoje' : n === 1 ? 'Amanhã' : `${R.SEMANA[R.d(b.iso).getDay()]} ${R.br(R.d(b.iso), false)}`}: embandeiramento de ${esc(b.tipoNome.toLowerCase())}</div>
+      <div class="b">${esc(b.nome)} — ${esc(b.como)}${b.confirmar ? ' (confirme a data divulgada pela DPC)' : ''}</div></div></div>`);
+  });
+  lembretes().filter(l => !l.feito && l.data <= R.iso(R.addDias(R.hoje(), 2))).forEach(l => {
+    const n = R.difDias(R.hoje(), R.d(l.data));
+    av.push(`<div class="item" style="align-items:flex-start"><span style="font-size:20px">🔔</span><div class="tx"><div class="a">${n < 0 ? 'Lembrete atrasado' : n === 0 ? 'Lembrete de hoje' : n === 1 ? 'Lembrete de amanhã' : `Lembrete de ${R.br(R.d(l.data), false)}`}</div><div class="b">${esc(l.texto)}</div></div><button class="link" data-lbok="${esc(l.id)}">Concluir</button></div>`);
+  });
+  const nt = await NT.pendentesImportantes().catch(() => 0);
+  if (nt) av.push(`<a class="item" href="#noticias" style="text-decoration:none;color:inherit"><span style="font-size:20px">📰</span><div class="tx"><div class="a">${nt} notícia(s) offshore para avaliar</div><div class="b">IMCA, IMO, Marinha e Nautical Institute — filtradas para o navio</div></div><span class="link">Abrir ›</span></a>`);
   const tq = await tanquesAVencer().catch(() => []);
   if (tq.length) av.push(`<a class="item" href="#navio" style="text-decoration:none;color:inherit;align-items:flex-start"><span style="font-size:20px">🛢️</span><div class="tx"><div class="a">Programar limpeza dos tanques</div>
     <div class="b">${tq.map(t => `${esc(t.nome)}: vence ${R.br(R.d(t.validade))}${t.dias < 0 ? ' (vencido)' : ` (${t.dias} dias)`}`).join('<br>')}</div>
@@ -420,6 +451,7 @@ async function avisosInicio(atual) {
     <div class="b">${an.map(t => `${esc(t.nome)}: vence ${R.br(R.d(t.validade))}${t.dias < 0 ? ' (vencido)' : ` (${t.dias} dias)`}`).join('<br>')}</div>
     <div class="b" style="margin-top:4px">A cultura leva <b>15 dias</b> — colete com antecedência.</div></div></a>`);
   el.innerHTML = av.length ? `<div class="card" style="margin-top:14px;border-left:4px solid var(--yellow)">${av.join('')}</div>` : '';
+  el.querySelectorAll('[data-lbok]').forEach(b => b.onclick = async () => { await salvarLembretes(lembretes().map(l => l.id === b.dataset.lbok ? { ...l, feito: R.iso(R.hoje()) } : l)); toast('Lembrete concluído'); avisosInicio(atual); });
 }
 // laudos de potabilidade e análises de SAO/efluente (ETE) que vencem em até 30 dias — coleta precisa de 15 dias de cultura
 async function analisesAVencer() {
@@ -1068,7 +1100,7 @@ function telaMais() {
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
   ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('📝', 'Formulários', '#formularios'), T('📓', 'Caderno e passagem'), T('🛒', 'Lista de compras'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
-  ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais')])}
+  ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais'), T('📰', 'Notícias offshore', '#noticias')])}
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque', '#encerrar'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
@@ -1257,7 +1289,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '88 · 11/12';
+const VERSAO_APP = '89 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

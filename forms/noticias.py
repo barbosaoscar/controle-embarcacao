@@ -19,6 +19,7 @@ NAV = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML,
 FONTES = [
     # nome, página de listagem, padrão do link de cada item, filtro opcional do título
     ('IMCA', 'https://www.imca-int.com/safety-events', r'/safety-events/[a-z0-9][a-z0-9-]+/?$', None),
+    ('IMCA', 'https://www.imca-int.com/resources/safety/safety-flashes/', r'/resources/safety/safety-flashes/[a-z0-9][a-z0-9-]+/?$', None),
     ('IMO', 'https://www.imo.org/en/mediacentre/pressbriefings/', r'/mediacentre/pressbriefings/pages/[^"#?]+\.aspx$', None),
     ('IMO', 'https://www.imo.org/en/mediacentre/meetingsummaries/', r'/mediacentre/meetingsummaries/pages/[^"#?]+\.aspx$', None),
     ('Nautical Institute', 'https://www.nautinst.org/resource-library/mars/mars-reports.html', r'/resources-page/[^"#?]+\.html$', None),
@@ -88,6 +89,9 @@ def links(fonte, lista, padrao, filtro):
         if len(t) < 12:
             continue
         if filtro and not re.search(filtro, t, re.I):
+            continue
+        # páginas de índice (ex.: "Press Briefings", "Maritime Safety Committee (MSC)") não são notícia
+        if re.match(r'(?i)^(press briefings|meeting summaries.*|[^0-9]*committee[^0-9]*\([A-Z]+\))$', t):
             continue
         vistos.add(u); itens.append((u, t[:300]))
     return itens

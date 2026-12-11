@@ -43,11 +43,11 @@ Deno.serve(async (req) => {
     if (!chave) return resp({ erro: 'ANTHROPIC_API_KEY não configurada' }, 500);
     const sb = createClient(url, servico);
     const { data: pend } = await sb.from('noticias').select('id,fonte,titulo,texto,publicado').eq('classificado', false).order('id').limit(25);
-    let feitos = 0, falhas = 0;
+    let feitos = 0, falhas = 0; const motivos: string[] = [];
     for (const n of pend || []) {
       const corpo = JSON.stringify({
         model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
-        max_tokens: 700,
+        max_tokens: 1500,
         messages: [{ role: 'user', content: `${PROMPT}\n\nFONTE: ${n.fonte}\nDATA: ${n.publicado || '?'}\nTÍTULO: ${n.titulo}\nTEXTO:\n${String(n.texto || '').slice(0, 7000)}` }],
       });
       let r: Response | null = null, j: any = null;
@@ -57,11 +57,11 @@ Deno.serve(async (req) => {
         if (r.ok || ![429, 500, 502, 503, 529].includes(r.status)) break;
         await new Promise((ok) => setTimeout(ok, (Number(r!.headers.get('retry-after')) || 5 * (t + 1)) * 1000));
       }
-      if (!r!.ok) { falhas++; continue; }
+      if (!r!.ok) { falhas++; motivos.push(`IA ${r!.status}`); continue; }
       const txt = (j.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('');
       const a = txt.indexOf('{'), b = txt.lastIndexOf('}');
       let d: any;
-      try { d = JSON.parse(txt.slice(a, b + 1)); } catch { falhas++; continue; }
+      try { d = JSON.parse(txt.slice(a, b + 1)); } catch { falhas++; motivos.push(`JSON (${j.stop_reason})`); continue; }
       const rel = Math.max(0, Math.min(3, Number(d.relevancia) || 0));
       await sb.from('noticias').update({
         classificado: true, relevancia: rel, categoria: d.categoria || 'Outros', titulo_pt: d.titulo_pt || null,
@@ -71,7 +71,7 @@ Deno.serve(async (req) => {
       feitos++;
     }
     const { count } = await sb.from('noticias').select('id', { count: 'exact', head: true }).eq('classificado', false);
-    return resp({ classificadas: feitos, falhas, faltam: count || 0 });
+    return resp({ classificadas: feitos, falhas, motivos: motivos.slice(0, 5), faltam: count || 0 });
   } catch (e) {
     return resp({ erro: String((e as Error)?.message || e) }, 500);
   }
