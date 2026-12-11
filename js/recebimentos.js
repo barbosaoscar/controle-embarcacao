@@ -361,6 +361,26 @@ export async function lancarPedidos(itens) {
   if (r.error) throw r.error;
 }
 
+// ---------- entregar arquivo (Salvar/Compartilhar) ----------
+// O iPhone só abre o "Compartilhar" logo depois de um toque. Quando o arquivo leva tempo para ficar pronto,
+// mostra um botão: o toque nele abre o Compartilhar na hora.
+export function entregarArquivo(file, titulo = 'Arquivo pronto') {
+  const abrir = async () => {
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); return true; } catch (e) { if (e.name === 'AbortError') return true; if (e.name !== 'NotAllowedError') throw e; return false; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); return true;
+  };
+  document.getElementById('entrega-arq')?.remove();
+  const ov = document.createElement('div'); ov.id = 'entrega-arq';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';
+  ov.innerHTML = `<div style="background:#fff;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);width:100%;max-width:560px">
+    <div style="font-weight:800;font-size:17px">✅ ${titulo}</div><div class="muted" style="margin:4px 0 12px;word-break:break-word">${file.name}</div>
+    <button class="btn" id="entrega-ok" style="width:100%">📤 Salvar / compartilhar</button>
+    <button class="btn ghost" id="entrega-fechar" style="width:100%;margin-top:8px">Fechar</button></div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('#entrega-ok').onclick = async () => { try { if (await abrir()) ov.remove(); } catch (e) { C.toast(e.message || String(e)); } };
+  ov.querySelector('#entrega-fechar').onclick = () => ov.remove();
+}
+
 // ---------- tela (uma só: planilha de pedidos em cima, DTM embaixo) ----------
 let filtro = 'todos', verApp = false;
 export async function telaRecebimentos() {
@@ -390,6 +410,7 @@ function secaoPedidos(el, d, emb) {
       <label class="btn" style="text-align:center;color:#fff;margin-top:10px">📊 Enviar planilha do PC (.xlsx)<input type="file" id="rc-xlsx" accept=".xlsx,.xlsm" style="display:none"></label>
       <div class="muted" style="font-size:12px;margin-top:4px">Junta com o que o app já tem: lançamentos por foto/Enfermaria que não estiverem nela e os recebidos das DTMs.</div>
       <label class="btn ghost" style="text-align:center;margin-top:8px">📷 Foto de pedidos novos<input type="file" id="rc-foto" accept="image/*" style="display:none"></label>
+      ${req ? `<button class="link" id="rc-base" style="margin-top:8px;font-size:13px">⬇️ Baixar de novo a planilha guardada (a última finalizada ou enviada)</button>` : ''}
       ${req ? `<button class="btn ghost" id="rc-final" style="margin-top:8px;width:100%">⬇️ Baixar planilha finalizada${d.apps.length || pend.length ? ` (+${d.apps.length} lançamentos, ${pend.length} recebidos)` : ''}</button><div class="muted" style="font-size:12px;margin-top:4px">Para substituir a planilha do PC do passadiço. Ela passa a ser a base do app.</div>` : ''}
       <div id="rc-log" class="muted" style="margin-top:6px"></div><div id="rc-prev"></div></div></div>`;
   const log = m => { document.getElementById('rc-log').textContent = m; };
@@ -433,6 +454,15 @@ function secaoPedidos(el, d, emb) {
       };
     } catch (e) { log('Erro: ' + (e.message || e)); }
   };
+  const bb = document.getElementById('rc-base');
+  if (bb) bb.onclick = async () => {
+    bb.textContent = 'Buscando…';
+    const { data: arq, error } = await sb.storage.from('compras').download(ARQ_REQ);
+    bb.textContent = '⬇️ Baixar de novo a planilha guardada (a última finalizada ou enviada)';
+    if (error || !arq) return toast('Não achei a planilha guardada.');
+    const nome = (req?.arquivo || 'Controle de Requisições.xlsx').replace(/^[0-9a-f]{8}-/, '');
+    entregarArquivo(new File([arq], nome, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Planilha de pedidos');
+  };
   const fin = document.getElementById('rc-final');
   if (fin) fin.onclick = async () => {
     try {
@@ -457,10 +487,8 @@ function secaoPedidos(el, d, emb) {
       const nome = (req.arquivo || 'Controle de Requisições.xlsx').replace(/^[0-9a-f]{8}-/, '');
       await importarBase(out, nome, m => { fin.textContent = m; });
       const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      const file = new File([out], nome, { type: tipo });
-      if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: nome }); } catch (e) { if (e.name !== 'AbortError') throw e; } }
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nome; a.click(); }
-      toast('Planilha finalizada'); recarregar();
+      await recarregar();
+      entregarArquivo(new File([out], nome, { type: tipo }), 'Planilha finalizada');
     } catch (e) { toast(e.message || String(e)); fin.disabled = false; fin.textContent = 'Baixar planilha finalizada'; }
   };
 }

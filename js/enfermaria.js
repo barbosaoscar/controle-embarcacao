@@ -10,7 +10,7 @@
 // • Planilha final: Produto, Descricao, Quantidade, Data Necessidade (+35 dias), Obs Item ("Reposição de estoque").
 let C;
 export function initEnfermaria(ctx) { C = ctx; }
-import { lancarPedidos } from './recebimentos.js';
+import { lancarPedidos, entregarArquivo } from './recebimentos.js';
 
 const SHEETJS = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
@@ -303,10 +303,7 @@ async function gerar(sel, d) {
   const blob = new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const hoje = new Date(), nome = `Pedido Fluig Enfermaria ${String(hoje.getDate()).padStart(2, '0')}.${String(hoje.getMonth() + 1).padStart(2, '0')}.${hoje.getFullYear()}.xlsx`;
   const arq = new File([blob], nome, { type: blob.type });
-  let ok = false;
-  if (navigator.canShare?.({ files: [arq] })) { try { await navigator.share({ files: [arq], title: nome }); ok = true; } catch (e) { if (e.name === 'AbortError') return; } }
-  if (!ok) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); }
-  toast(`${porCod.size} itens na planilha`);
+  entregarArquivo(arq, `Planilha Fluig (${porCod.size} itens)`);
   // também entra na planilha de pedidos do app (Recebimentos), para a planilha finalizada e o aviso de pedido repetido
   if (confirm(`Lançar estes ${porCod.size} itens na planilha de pedidos (Recebimentos) como enviados hoje?`)) {
     const sol = prompt('Nº da solicitação no Fluig (se já tiver; pode deixar vazio):', '') || null;
