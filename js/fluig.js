@@ -11,6 +11,32 @@ let vincularA = null;       // id do item da lista que está procurando o Fluig
 let ultimaBusca = '';
 
 const PASTA = 'oscar-barbosa-dos-santos-neto/caca-fluig';
+let recentes = [];          // últimas caçadas (tabela fluig_cacas)
+let vigia = null;           // acompanha caçadas em andamento, mesmo fora desta tela
+const naTela = () => location.hash.startsWith('#fluig') && aba === 'cacar';
+
+async function abrirCacada(row) {
+  let fotoUrl = null;
+  if (row.foto) { const { data } = await C.sb.storage.from('certificados').createSignedUrl(row.foto, 3600); fotoUrl = data?.signedUrl || null; }
+  resultado = { grupos: row.grupos || [], foto: row.foto, fotoUrl, id: row.id };
+}
+
+function vigiar() {
+  if (vigia) return;
+  vigia = setInterval(async () => {
+    const abertas = recentes.filter(r => r.status === 'processando').map(r => r.id);
+    if (!abertas.length) { clearInterval(vigia); vigia = null; return; }
+    const { data } = await C.sb.from('fluig_cacas').select('*').in('id', abertas);
+    for (const row of data || []) {
+      if (row.status === 'processando') continue;
+      recentes = recentes.map(r => r.id === row.id ? row : r);
+      if (row.status === 'erro') { C.toast('Caça Fluig: erro — ' + (row.erro || '')); if (naTela()) telaFluig(); continue; }
+      const nObj = (row.grupos || []).length;
+      if (naTela()) { await abrirCacada(row); const y = C.app.scrollTop; await telaFluig(); C.app.scrollTo(0, y); }
+      else { await abrirCacada(row); C.toast(`🔎 Caça Fluig pronta (${nObj} objeto${nObj > 1 ? 's' : ''}) — veja em Mais › Lista de compras`); }
+    }
+  }, 3000);
+}
 
 async function reduzir(f) {
   const bmp = await createImageBitmap(f);
@@ -22,11 +48,13 @@ async function reduzir(f) {
 
 export async function telaFluig() {
   const { sb, esc } = C;
-  const [{ data: lista }, { data: cfg }] = await Promise.all([
+  const [{ data: lista }, { data: cfg }, { data: rec }] = await Promise.all([
     sb.from('lista_compras').select('*').order('comprado').order('criado_em', { ascending: false }),
+    sb.from('fluig_cacas').select('id,criado_em,foto,texto,status,grupos,erro').order('id', { ascending: false }).limit(8),
     sb.from('config').select('valor').eq('chave', 'fluig_import').maybeSingle(),
   ]);
   const itens = lista || [];
+  recentes = rec || []; if (recentes.some(r => r.status === 'processando')) vigiar();
   const abertos = itens.filter(i => !i.comprado).length;
   const vinc = vincularA && itens.find(i => i.id === vincularA);
   C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>
@@ -100,7 +128,8 @@ function desenharCacar(corpo, vinc) {
       <div style="display:flex;gap:8px"><input id="fl-q" value="${esc(ultimaBusca)}" placeholder="ex.: bateria 12v bote, nicopress 1/8" style="flex:1;min-width:0"><button class="btn" id="fl-buscar">Buscar</button></div>
       <button class="link" id="fl-ia" style="margin-top:6px">🤖 Não sei o nome — caçar com IA pelo texto</button>
       <div id="fl-log" class="muted"></div></div></div>
-    ${(resultado?.grupos || []).map((gr, g) => { const id = gr.identificacao, n = resultado.grupos.length; return `
+    ${recentes.length ? `<div class="cap">ÚLTIMAS CAÇADAS <span class="muted" style="font-weight:400;text-transform:none">· pode sair da tela, a busca continua</span></div><div class="card">${recentes.map(r => { const g = r.grupos || []; const nome = g.map(x => x.identificacao?.o_que_e).filter(Boolean).map(t => String(t).split(/[,.(]/)[0]).join(' · ') || r.texto || 'foto'; return `<button class="item" data-cac="${r.id}" style="width:100%;text-align:left;background:${resultado?.id === r.id ? '#EEF3FA' : 'none'};border:0;font:inherit;color:inherit"><span style="font-size:18px">${r.status === 'processando' ? '⏳' : r.status === 'erro' ? '⚠️' : r.foto ? '📷' : '🔤'}</span><div class="tx" style="min-width:0"><div class="a" style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.status === 'processando' ? 'A IA está caçando… (uns 20–40 s)' : nome)}</div><div class="b">${new Date(r.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${g.length > 1 ? ` · ${g.length} objetos` : ''}${r.status === 'erro' ? ' · ' + esc(r.erro || 'erro') : ''}</div></div></button>`; }).join('')}</div>` : ''}
+    <div id="fl-res"></div>${(resultado?.grupos || []).map((gr, g) => { const id = gr.identificacao, n = resultado.grupos.length; return `
       ${id ? `<div class="cap">${n > 1 ? `OBJETO ${g + 1} DE ${n}` : 'O QUE A IA VIU'}</div><div class="card"><div class="item" style="align-items:flex-start">${resultado.fotoUrl ? `<img src="${resultado.fotoUrl}" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none">` : '<span style="font-size:22px">🤖</span>'}<div class="tx"><div class="a">${esc(id.o_que_e || '')}</div><div class="b">${esc((id.nomes || []).slice(0, 3).join(' · '))}${id.medidas ? '<br>' + esc(String(id.medidas).slice(0, 160)) : ''}${id.pn ? '<br>PN ' + esc(String(id.pn).slice(0, 80)) : ''}</div></div></div></div>` : ''}
       <div class="cap" style="margin-top:4px">${gr.itens.length ? 'Fluig · do mais provável ao menos provável' : 'Nada encontrado na lista'}</div><div class="card">${gr.itens.map(cartao(g)).join('') || '<div class="muted" style="padding:12px 16px">Tente outra foto (mais perto, com a etiqueta) ou outro nome.</div>'}</div>`; }).join('')}`;
   const log = m => { document.getElementById('fl-log').textContent = m; };
@@ -114,10 +143,11 @@ function desenharCacar(corpo, vinc) {
     mostrar({ grupos: [{ identificacao: null, itens: data || [] }] });
   };
   const comIA = async (foto, fotoUrl) => {
-    log(foto ? 'A IA está olhando a foto e caçando na lista… (uns 20–40 s)' : 'A IA está caçando…');
+    log('Enviando para a IA…'); ultimaBusca = foto ? ultimaBusca : document.getElementById('fl-q').value.trim();
     const { data, error } = await sb.functions.invoke('caca-fluig', { body: foto ? { foto } : { texto: document.getElementById('fl-q').value.trim() } });
     if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } return log('Erro: ' + (m || error.message)); }
-    mostrar({ ...data, fotoUrl, foto });
+    recentes.unshift({ id: data.id, criado_em: new Date().toISOString(), foto, texto: foto ? null : ultimaBusca, status: 'processando' });
+    resultado = null; vigiar(); telaFluig();
   };
   const foto = async ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
@@ -135,6 +165,7 @@ function desenharCacar(corpo, vinc) {
   document.getElementById('fl-buscar').onclick = buscar;
   document.getElementById('fl-q').onkeydown = e => { if (e.key === 'Enter') buscar(); };
   document.getElementById('fl-ia').onclick = () => { if (document.getElementById('fl-q').value.trim().length < 2) return toast('Escreva o que é'); comIA(null, null); };
+  corpo.querySelectorAll('[data-cac]').forEach(b => b.onclick = async () => { const r = recentes.find(x => x.id === +b.dataset.cac); if (r.status !== 'pronto') return; await abrirCacada(r); await telaFluig(); document.getElementById('fl-res')?.scrollIntoView(); });
   corpo.querySelectorAll('[data-copia]').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copia).then(() => toast('Nº copiado')));
   corpo.querySelectorAll('[data-add]').forEach(b => b.onclick = async () => {
     const [g, cod] = b.dataset.add.split('|'); const gr = resultado.grupos[+g];

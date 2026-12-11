@@ -37,12 +37,17 @@ Deno.serve(async (req) => {
     if (p?.papel !== 'admin') return resp({ erro: 'só o admin' }, 403);
     const { foto, texto } = await req.json();
     const leve = Deno.env.get('MODELO_IA') || 'claude-haiku-5-5';
+    // registra a caçada e responde na hora; o trabalho continua no servidor mesmo se o app fechar
+    const { data: reg, error: eReg } = await sb.from('fluig_cacas').insert({ foto: foto || null, texto: texto || null }).select('id').single();
+    if (eReg) return resp({ erro: eReg.message }, 500);
+    const fim = (o: Record<string, unknown>) => sb.from('fluig_cacas').update(o).eq('id', reg.id);
+    const trabalho = (async () => { try {
 
     // 1. identificar
     const blocos: any[] = [];
     if (foto) {
       const { data: arq, error } = await sb.storage.from('certificados').download(foto);
-      if (error || !arq) return resp({ erro: 'sem acesso à foto' }, 403);
+      if (error || !arq) throw new Error('sem acesso à foto');
       blocos.push({ type: 'image', source: { type: 'base64', media_type: arq.type?.startsWith('image/') ? arq.type : 'image/jpeg', data: b64(await arq.arrayBuffer()) } });
     }
     blocos.push({ type: 'text', text: IDENT + (texto ? `\n\nO que o Imediato escreveu: "${String(texto).slice(0, 300)}"` : '') });
@@ -61,7 +66,7 @@ Deno.serve(async (req) => {
       }
       listas.push([...cand.values()].sort((a, b) => b.nota - a.nota).slice(0, objs.length > 2 ? 20 : 35));
     }
-    if (!listas.some(l => l.length) && errBusca) return resp({ erro: 'busca na lista: ' + errBusca });
+    if (!listas.some(l => l.length) && errBusca) throw new Error('busca na lista: ' + errBusca);
 
     // 3. ordenar do mais ao menos provável — uma chamada só para todos os objetos
     const blocosTxt = objs.map((id: any, k: number) => listas[k].length ? `### OBJETO ${k + 1}: ${id.o_que_e} (${(id.nomes || []).join(', ')}) ${id.medidas || ''} ${id.marca || ''} ${id.pn || ''}\n` + listas[k].map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.bloqueado ? ' | BLOQUEADO' : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 140) : ''}`).join('\n') : '').filter(Boolean).join('\n\n');
@@ -74,6 +79,10 @@ Deno.serve(async (req) => {
       lista.forEach((c, i) => { if (!usados.has(i + 1)) itens.push({ ...c, motivo: '', fraco: true }); });
       return { identificacao: id, itens };
     });
-    return resp({ grupos });
+    await fim({ status: 'pronto', grupos });
+    } catch (e) { await fim({ status: 'erro', erro: String((e as Error)?.message || e) }); } })();
+    // @ts-ignore EdgeRuntime existe no Supabase
+    if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(trabalho); else await trabalho;
+    return resp({ id: reg.id });
   } catch (e) { return resp({ erro: String((e as Error)?.message || e) }, 500); }
 });
