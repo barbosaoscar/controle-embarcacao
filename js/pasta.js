@@ -76,7 +76,12 @@ export async function abrirQr(t) {
 function status(c, col, todos) {
   const { R } = C;
   const v = (c?.valor || '').trim();
-  if (!v || v === '-') return { cls: 'n', txt: '' };
+  const pd0 = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
+  const vale = x => { const y = x.validade ? R.d(x.validade) : pd0(x.valor); return y && y >= R.hoje(); };
+  // estanqueidade inicial 24 h (BU-I): ok enquanto a reciclagem de 8 h (BU) estiver válida
+  const recBU = c?.coluna === 'BU-I' && todos.some(x => x.coluna === 'BU' && vale(x));
+  if (!v) return { cls: 'n', txt: '' };
+  if (v === '-') return recBU ? { cls: 'o', txt: 'ok (reciclagem)' } : { cls: 'n', txt: '' };
   if (c.ignorar) return { cls: 'i', txt: 'não precisa renovar' };   // o Imediato marcou para não acompanhar
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeterminado' };
   const pd = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
@@ -84,8 +89,8 @@ function status(c, col, todos) {
   if (!dt) return { cls: 'n', txt: v };
   if (col?.sem_validade) return { cls: 'n', txt: R.br(dt) };
   const d = R.difDias(R.hoje(), dt);
-  const coberto = (c.coluna === 'BQ' || c.coluna === 'BM' || /admissional/i.test(c.certificado || '') || (/NR-?\s?30/i.test(c.certificado || '') && !/34/.test(c.certificado || '') && /inicial/i.test(c.certificado || ''))) && todos.some(x => /peri[oó]dico/i.test(x.certificado || '') && /30|34/.test(x.certificado || '') && (() => { const y = x.validade ? R.d(x.validade) : pd(x.valor); return y && y >= R.hoje(); })());
-  if (coberto) return { cls: 'o', txt: d < 0 ? 'ok (reciclagem)' : 'val. ' + R.br(dt) };
+  const coberto = (c.coluna === 'BQ' || c.coluna === 'BM' || /admissional/i.test(c.certificado || '') || (/NR-?\s?30/i.test(c.certificado || '') && !/34/.test(c.certificado || '') && /inicial/i.test(c.certificado || ''))) && todos.some(x => x.coluna !== 'BU' && /peri[oó]dico/i.test(x.certificado || '') && /30|34/.test(x.certificado || '') && (() => { const y = x.validade ? R.d(x.validade) : pd(x.valor); return y && y >= R.hoje(); })());
+  if (coberto || recBU) return { cls: 'o', txt: d < 0 ? 'ok (reciclagem)' : 'val. ' + R.br(dt) };
   return { cls: d < 0 ? 'v' : d <= 90 ? 'a' : 'o', txt: (d < 0 ? 'vencido ' : 'val. ') + R.br(dt) };
 }
 

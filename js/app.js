@@ -54,22 +54,25 @@ function parseValor(v) {
   const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
 }
-// Certificados que podem vencer enquanto houver a reciclagem NR-30 e 34 Periódico válida (regras do Oscar):
-// NR-34 Condições e Meio Ambiente - Admissional (BQ) e NR-30 sozinha - treinamento inicial (BM)
+// Certificados que podem vencer enquanto houver a reciclagem válida (regras do Oscar):
+// • NR-34 Condições e Meio Ambiente - Admissional (BQ) e NR-30 sozinha - treinamento inicial (BM): cobertos pela NR-30 e 34 Periódico.
+// • NR-34 Teste de Estanqueidade inicial 24 h (BU-I): coberto pela reciclagem de 8 h (BU) válida. Os dois ficam guardados.
 function coberto_pela_reciclagem(c) {
   const n = c?.certificado || '';
-  return c?.coluna === 'BQ' || c?.coluna === 'BM' || /admissional/i.test(n) || (/NR-?\s?30/i.test(n) && !/34/.test(n) && /inicial/i.test(n));
+  return c?.coluna === 'BU-I' || c?.coluna === 'BQ' || c?.coluna === 'BM' || /admissional/i.test(n) || (/NR-?\s?30/i.test(n) && !/34/.test(n) && /inicial/i.test(n));
 }
-// Reciclagem válida: NR-30 periódico, NR-34 periódico ou a unificada NR-30 e 34 periódico
-function temReciclagem(tripId) {
-  return S.cert.some(x => x.tripulante_id === tripId && /peri[oó]dico/i.test(x.certificado || '') && /30|34/.test(x.certificado || '') && (() => { const d = x.validade ? R.d(x.validade) : parseValor(x.valor); return d && d >= R.hoje(); })());
+const valido = x => { const d = x?.validade ? R.d(x.validade) : parseValor(x?.valor); return d && d >= R.hoje(); };
+// Reciclagem válida: para BU-I, a reciclagem de estanqueidade (BU); para os outros, NR-30 periódico, NR-34 periódico ou a unificada
+function temReciclagem(tripId, coluna) {
+  if (coluna === 'BU-I') return S.cert.some(x => x.tripulante_id === tripId && x.coluna === 'BU' && valido(x));
+  return S.cert.some(x => x.tripulante_id === tripId && x.coluna !== 'BU' && /peri[oó]dico/i.test(x.certificado || '') && /30|34/.test(x.certificado || '') && valido(x));
 }
-// Coberto: certificado dispensável (admissional / NR-30 inicial) e reciclagem válida. Nunca vira pendência.
-function substituido(c) { return !!c && coberto_pela_reciclagem(c) && temReciclagem(c.tripulante_id); }
+// Coberto: certificado dispensável (admissional / inicial) e reciclagem válida. Nunca vira pendência.
+function substituido(c) { return !!c && coberto_pela_reciclagem(c) && temReciclagem(c.tripulante_id, c.coluna); }
 function situacao(c, col) {
   const v = (c?.valor || '').trim();
   if (!v) return { cls: '', txt: '' };
-  if (v === '-') return c.arquivo ? { cls: 'o', txt: 'Ok' } : { cls: '', txt: '–' };   // tem PDF mas a planilha não tem data
+  if (v === '-') return substituido(c) ? { cls: 'o', txt: 'ok (reciclagem)' } : c.arquivo ? { cls: 'o', txt: 'Ok' } : { cls: '', txt: '–' };   // sem data: ok pela reciclagem, ou tem PDF
   if (c.ignorar) return { cls: 'i', txt: 'não acompanha' };   // marcado para não cobrar renovação
   if (/indeter/i.test(v)) return { cls: 'o', txt: 'Indeter.' };
   const dt = c.validade ? R.d(c.validade) : parseValor(v);
@@ -1313,7 +1316,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '112 · 11/12';
+const VERSAO_APP = '113 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

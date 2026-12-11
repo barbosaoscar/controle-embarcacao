@@ -65,7 +65,7 @@ export async function baixarPlanilhaGeral() {
   const trip = [...S.trip].sort((a, b) => (a.ordem ?? 99) - (b.ordem ?? 99));
   const extra = trip.length - 17;
   if (extra > 0) ws.duplicateRow(21, extra, true);
-  const cols = S.cols.filter(c => c.certificado);
+  const cols = S.cols.filter(c => c.certificado && /^[A-Z]{1,3}$/.test(c.coluna));   // colunas só do app (ex.: BU-I) não existem no modelo
   const ultimaLinha = Math.max(21, 4 + trip.length);
   for (let i = 0; i < ultimaLinha - 4; i++) {
     const r = 5 + i, t = trip[i];

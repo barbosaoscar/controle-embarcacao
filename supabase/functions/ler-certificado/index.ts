@@ -1,4 +1,4 @@
-// VERSÃO 11 (11/12/2026) — PDF escaneado até 20 MB, imagem até 5 MB, PDF com texto sem limite
+// VERSÃO 12 (11/12/2026) — estanqueidade inicial 24 h (BU-I) separada da reciclagem 8 h (BU)
 // Edge Function do Supabase: lê um certificado (PDF ou foto) com o Claude Haiku e devolve tripulante, tipo e datas.
 // A chave fica só no Supabase (Edge Functions → Secrets → ANTHROPIC_API_KEY). Nunca no app nem no GitHub.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -73,6 +73,7 @@ A "confianca" mede só se você acertou o tripulante e o tipo de certificado. N�
 Use "observacao" só para algo realmente duvidoso (nome diferente, documento ilegível, dois certificados no mesmo arquivo).
 Documento emitido pela Marinha (Centro de Instrução Almirante Graça Aranha – CIAGA, Centro de Instrução Almirante Brás de Aguiar – CIABA, Capitania dos Portos, DPC) é documento da Marinha: procure a coluna no grupo "Certificados (1031 e 1034)". Ex.: APMA/APNT = Aperfeiçoamento para Oficial de Máquinas/Náutica; CFAQ = Formação de Aquaviários.
 Certificado da Marinha "ESPECIAL AVANÇADO DE COMBATE A INCÊNDIO" (sigla ECIA, regra VI/3) vai na coluna do ECIA, nunca na do CACI (CACI só se o documento disser CACI). Em geral, quando o documento traz a sigla do curso (ex.: ECIA, EESS, EERR, EPSM, TBS), use a coluna que começa com essa sigla.
+NR-34 Teste de Estanqueidade: o curso INICIAL/básico (24 horas, sem a palavra reciclagem) vai na coluna BU-I; a RECICLAGEM/periódico (8 horas) vai na coluna BU. Olhe a carga horária e o título.
 Cartão ou comprovante de vacinação vai para a coluna da vacina (Antitetânica, Febre Amarela ou COVID); se tiver várias, escolha a que aparece com mais destaque.
 Assinatura: se o campo de assinatura do aluno, do instrutor ou do responsável estiver vazio, sem_assinatura = true e diga na observação qual assinatura falta. Documento com QR code de verificação de autenticidade (ex.: "verifique a autenticidade", app VIO, validação online) ou com assinatura digital/eletrônica NÃO precisa de assinatura à mão: sem_assinatura = false e não comente assinatura. Se você recebeu só o texto extraído (sem imagem), sem_assinatura = false.
 Chouest Academy e Bram Academy são a MESMA plataforma de cursos da empresa: trate como iguais e nunca comente diferença entre elas (nem na observação nem na confiança).`;
