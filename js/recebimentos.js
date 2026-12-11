@@ -18,6 +18,14 @@ let aba = 'dtm';
 
 export const codigoFluig = v => { const d = String(v ?? '').replace(/\D/g, ''); return d.length === 8 ? d.slice(0, 2) + '.' + d.slice(2) : (String(v ?? '').trim() || null); };
 const brD = iso => iso ? iso.split('-').reverse().join('/') : '';
+// data digitada à mão: aceita 04.05.2022, 09//07/2022, 31/10/20023, 13/03/204, 15/070/24; inválida = vazio
+export function dataTexto(v) {
+  const m = String(v ?? '').match(/(\d{1,2})\D{1,3}(\d{1,3})\D{1,3}(\d{2,5})/); if (!m) return null;
+  const d = +m[1], mes = +m[2], y = m[3], a = y.length === 4 ? +y : y.length === 3 && y.startsWith('20') ? 2020 + +y[2] : 2000 + +y.slice(-2);
+  if (!(d >= 1 && d <= 31 && mes >= 1 && mes <= 12 && a >= 2000 && a <= 2100)) return null;
+  const dt = new Date(Date.UTC(a, mes - 1, d)); if (dt.getUTCMonth() !== mes - 1) return null;
+  return `${a}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
 const numDe = t => { const m = String(t ?? '').replace(',', '.').match(/\d+(?:\.\d+)?/); return m ? +m[0] : null; };
 const isoMenosMeses = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() - n); return d.toISOString().slice(0, 10); };
 
@@ -69,8 +77,7 @@ export function lerRequisicoes(XLSX, buf) {
   const dataDe = v => {
     if (v instanceof Date && !isNaN(v)) { const t = new Date(v.getTime() + 12 * 3600e3); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`; }
     if (typeof v === 'number' && v > 30000 && v < 80000) { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : null; }
-    const m = String(v ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) { const a = m[3].length === 4 ? m[3] : '20' + m[3].slice(-2); return `${a}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
-    return null;
+    return dataTexto(v);
   };
   for (const nome of wb.SheetNames) {
     const ws = wb.Sheets[nome];
@@ -86,7 +93,8 @@ export function lerRequisicoes(XLSX, buf) {
     const h = rows[ih].map(c => String(c || '').toLowerCase());
     const col = rx => h.findIndex(c => rx.test(c));
     const cS = col(/solicita[çc][ãa]o/), cC = col(/numero\s*fluig/), cI = col(/^itens?/), cQ = col(/quantidade/), cD = col(/data de envio/), cP = col(/solicitante/), cO = col(/origem/), cR = col(/condi[çc][ãa]o/), cDR = col(/data de recebimento/);
-    if (cR >= 0 && cDR >= 0) colunas[nome] = { cond: XLSX.utils.encode_col(cR), data: XLSX.utils.encode_col(cDR) };
+    const L = c => c >= 0 ? XLSX.utils.encode_col(c) : null;
+    colunas[nome] = { cond: L(cR), data: L(cDR), sol: L(cS), cod: L(cC), item: L(cI), qtd: L(cQ), envio: L(cD), solicitante: L(cP), origem: L(cO), cab: rg.s.r + ih + 1 };
     let sol = null;
     rows.forEach((r, i) => {
       if (i <= ih) return;
@@ -95,7 +103,10 @@ export function lerRequisicoes(XLSX, buf) {
       out.push({ aba: nome, linha: rg.s.r + i + 1, solicitacao: sol, codigo: cod, item: r[cI] != null ? String(r[cI]).trim() : null, quantidade: r[cQ] != null ? String(r[cQ]).trim() : null, data_envio: dataDe(r[cD]), solicitante: r[cP] != null ? String(r[cP]).trim() : null, origem: r[cO] != null ? String(r[cO]).trim() : null, condicao: cR >= 0 && r[cR] != null && String(r[cR]).trim() ? String(r[cR]).trim() : null, data_receb: cDR >= 0 ? dataDe(r[cDR]) : null });
     });
   }
-  return { linhas: out, colunas };
+  // aba principal = a que tem mais pedidos (é nela que entram os lançamentos do app)
+  const cont = {}; out.forEach(l => { cont[l.aba] = (cont[l.aba] || 0) + 1; });
+  const principal = Object.entries(cont).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  return { linhas: out, colunas, principal };
 }
 
 // ---------- ligação recebido → pedido ----------
@@ -148,7 +159,33 @@ function porCelula(xml, ref, montar) {
   }
   return xml.replace(m[0], row);
 }
-export async function marcarXlsx(JSZip, buf, marcas, colunas) {
+const serialDe = iso => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 864e5);
+
+// Desloca para baixo (k linhas) tudo da linha "de" em diante: linhas, células e referências (mesclagens, links, formatação condicional…).
+function deslocar(xml, de, k) {
+  const cel = t => t.replace(/(\$?)([A-Z]{1,3})(\$?)(\d+)/g, (m, a, c, b, n) => +n >= de ? `${a}${c}${b}${+n + k}` : m);
+  const i = xml.indexOf('<sheetData'), j = xml.indexOf('</sheetData>');
+  const fora = t => t.replace(/\b(ref|sqref|activeCell|topLeftCell)="([^"]*)"/g, (m, at, v) => `${at}="${cel(v)}"`).replace(/<xm:sqref>([^<]*)<\/xm:sqref>/g, (m, v) => `<xm:sqref>${cel(v)}</xm:sqref>`);
+  const dentro = xml.slice(i, j).replace(/<row r="(\d+)"([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, (m, n, at, fim, corpo) => {
+    if (+n < de) return m;
+    return `<row r="${+n + k}"${at}${corpo === undefined ? '/>' : '>' + corpo.replace(/ r="([A-Z]{1,3})(\d+)"/g, (x, c, r) => ` r="${c}${+r + k}"`) + '</row>'}`;
+  });
+  return fora(xml.slice(0, i)) + dentro + fora(xml.slice(j));
+}
+function linhaNova(n, l, cols, estilos) {
+  const cel = (col, conteudo) => col ? `<c r="${col}${n}"${estilos[col] ? ` s="${estilos[col]}"` : ''}${conteudo}</c>` : '';
+  const txt = v => ` t="inlineStr"><is><t>${esc(v)}</t></is>`;
+  const num = v => `><v>${v}</v>`;
+  const qv = v => /^\d+(?:[.,]\d+)?$/.test(String(v ?? '').trim()) ? num(String(v).trim().replace(',', '.')) : txt(v);
+  const partes = [
+    [cols.sol, l.solicitacao ? qv(l.solicitacao) : null], [cols.cod, l.codigo ? txt(l.codigo) : null], [cols.item, l.item ? txt(l.item) : null],
+    [cols.qtd, l.quantidade ? qv(l.quantidade) : null], [cols.envio, l.data_envio ? num(serialDe(l.data_envio)) : null],
+    [cols.solicitante, l.solicitante ? txt(l.solicitante) : null], [cols.origem, l.origem ? txt(l.origem) : null],
+    [cols.cond, l.condicao ? txt(l.condicao) : null], [cols.data, l.data_receb ? num(serialDe(l.data_receb)) : null],
+  ].filter(([c, v]) => c && v).sort((a, b) => colNum(a[0]) - colNum(b[0]));
+  return `<row r="${n}">${partes.map(([c, v]) => cel(c, v)).join('')}</row>`;
+}
+async function abrirZip(JSZip, buf) {
   const zip = await JSZip.loadAsync(buf);
   const wbx = await zip.file('xl/workbook.xml').async('string');
   const rels = await zip.file('xl/_rels/workbook.xml.rels').async('string');
@@ -158,16 +195,47 @@ export async function marcarXlsx(JSZip, buf, marcas, colunas) {
     const t = rels.match(new RegExp(`Id="${m[2]}"[^>]*Target="([^"]+)"`)) || rels.match(new RegExp(`Target="([^"]+)"[^>]*Id="${m[2]}"`));
     if (t) caminho[desc(m[1])] = 'xl/' + t[1].replace(/^\/?xl\//, '').replace(/^\//, '');
   }
-  const porAba = {};
-  marcas.forEach(m => (porAba[m.aba] ||= []).push(m));
-  for (const [nome, ms] of Object.entries(porAba)) {
+  return { zip, caminho };
+}
+// Planilha finalizada: marca os recebidos (Condição + Data de recebimento) e encaixa os lançamentos do app na aba principal,
+// em ordem de data de envio (depois do último pedido com data igual ou anterior). O resto do arquivo fica como estava.
+// ordem: [{linha, data_envio}] das linhas da aba principal; novas: lançamentos do app.
+export async function finalizarXlsx(JSZip, buf, { colunas, principal, ordem = [], marcas = [], novas = [] }) {
+  const { zip, caminho } = await abrirZip(JSZip, buf);
+  const abas = new Set([...marcas.map(m => m.aba), ...(novas.length ? [principal] : [])]);
+  for (const nome of abas) {
     const path = caminho[nome], cols = colunas[nome]; if (!path || !cols) continue;
     let xml = await zip.file(path).async('string');
-    const sCond = estiloComum(xml, cols.cond, false), sData = estiloComum(xml, cols.data, true);
-    for (const m of ms) {
-      xml = porCelula(xml, cols.cond + m.linha, s => `<c r="${cols.cond}${m.linha}"${(s || sCond) ? ` s="${s || sCond}"` : ''} t="inlineStr"><is><t>${esc(m.condicao)}</t></is></c>`);
-      const serial = Math.round((Date.UTC(+m.data.slice(0, 4), +m.data.slice(5, 7) - 1, +m.data.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 864e5);
-      xml = porCelula(xml, cols.data + m.linha, s => `<c r="${cols.data}${m.linha}"${(sData || s) ? ` s="${sData || s}"` : ''}><v>${serial}</v></c>`);
+    const sCond = cols.cond && estiloComum(xml, cols.cond, false), sData = cols.data && estiloComum(xml, cols.data, true);
+    for (const m of marcas.filter(x => x.aba === nome)) {
+      if (cols.cond) xml = porCelula(xml, cols.cond + m.linha, s => `<c r="${cols.cond}${m.linha}"${(s || sCond) ? ` s="${s || sCond}"` : ''} t="inlineStr"><is><t>${esc(m.condicao)}</t></is></c>`);
+      if (cols.data) xml = porCelula(xml, cols.data + m.linha, s => `<c r="${cols.data}${m.linha}"${(sData || s) ? ` s="${sData || s}"` : ''}><v>${serialDe(m.data)}</v></c>`);
+    }
+    if (nome === principal && novas.length) {
+      const mescl = [...xml.matchAll(/<mergeCell ref="[A-Z]+(\d+):[A-Z]+(\d+)"/g)].map(m => [+m[1], +m[2]]);
+      const linhas = [...ordem].sort((a, b) => a.linha - b.linha);
+      const ultima = linhas.length ? linhas[linhas.length - 1].linha : cols.cab;
+      const ancora = l => {
+        let a = cols.cab;
+        for (let i = linhas.length - 1; i >= 0; i--) if (linhas[i].data_envio && l.data_envio && linhas[i].data_envio <= l.data_envio) { a = linhas[i].linha; break; }
+        if (!l.data_envio) a = ultima;
+        for (const [r1, r2] of mescl) if (a >= r1 && a < r2) a = r2;   // não corta um grupo mesclado
+        return a;
+      };
+      const grupos = new Map();
+      [...novas].sort((a, b) => (a.data_envio || '9').localeCompare(b.data_envio || '9')).forEach(l => { const a = ancora(l); (grupos.get(a) || grupos.set(a, []).get(a)).push(l); });
+      // estilo de cada coluna: o mais comum na coluna (para a data, o de célula com valor)
+      const estilos = {};
+      for (const k of ['sol', 'cod', 'item', 'qtd', 'envio', 'solicitante', 'origem', 'cond', 'data']) if (cols[k]) estilos[cols[k]] = estiloComum(xml, cols[k], k === 'envio' || k === 'data');
+      for (const a of [...grupos.keys()].sort((x, y) => y - x)) {
+        const ls = grupos.get(a);
+        xml = deslocar(xml, a + 1, ls.length);
+        const novo = ls.map((l, i) => linhaNova(a + 1 + i, l, cols, estilos)).join('');
+        const rx = new RegExp(`<row r="${a}"(?:[^>]*/>|[^>]*>[\\s\\S]*?</row>)`);
+        const m = xml.match(rx);
+        if (m) xml = xml.replace(m[0], m[0] + novo);
+        else { let pos = xml.indexOf('</sheetData>'); const rr = /<row r="(\d+)"/g; let x; while ((x = rr.exec(xml))) if (+x[1] > a) { pos = x.index; break; } xml = xml.slice(0, pos) + novo + xml.slice(pos); }
+      }
     }
     zip.file(path, xml);
   }
@@ -207,147 +275,85 @@ async function carregar() {
   return { dtms: dtms || [], itens, pedidos, cfg, nomes, ligacao: vincular(itens, pedidos) };
 }
 
-// ---------- tela ----------
-let filtro = 'todos';
+// ---------- base da planilha de pedidos ----------
+const APP = ['app', 'foto'];   // lançamentos feitos pelo app (foto, Enfermaria) que ainda não estão na planilha
+const chaveP = p => `${p.codigo}|${p.data_envio || ''}`;
+// Troca a base (planilha do PC ou a finalizada): guarda o arquivo, recarrega os pedidos e religa o que já estava ligado.
+export async function importarBase(buf, nomeArq, log = () => { }) {
+  const { sb } = C;
+  const XLSX = await import(SHEETJS);
+  const { linhas, colunas, principal } = lerRequisicoes(XLSX, buf);
+  if (!linhas.length) throw new Error('Não achei a coluna "Numero Fluig" nesta planilha.');
+  log('Guardando o arquivo…');
+  const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const up = await sb.storage.from('compras').upload(ARQ_REQ, new Blob([buf], { type: tipo }), { upsert: true, contentType: tipo }); if (up.error) throw up.error;
+  const { data: lig } = await sb.from('dtm_itens').select('id,req_id').not('req_id', 'is', null);
+  const antigos = lig?.length ? ((await sb.from('req_pedidos').select('id,aba,codigo,solicitacao,data_envio,linha').in('id', lig.map(l => l.req_id))).data || []) : [];
+  let r = await sb.from('req_pedidos').delete().not('aba', 'in', '("app","foto")'); if (r.error) throw r.error;
+  for (let i = 0; i < linhas.length; i += 500) { r = await sb.from('req_pedidos').insert(linhas.slice(i, i + 500)); if (r.error) throw r.error; log(`Salvando… ${Math.min(i + 500, linhas.length)}/${linhas.length}`); }
+  // lançamentos do app que agora já estão na planilha saem da lista "fora da planilha"
+  const { data: apps } = await sb.from('req_pedidos').select('id,codigo,data_envio,solicitacao').in('aba', APP);
+  const naBase = new Set(linhas.map(chaveP));
+  const ja = (apps || []).filter(p => naBase.has(chaveP(p)));
+  if (antigos.length) {
+    const novos = await todasPaginas(() => sb.from('req_pedidos').select('id,aba,codigo,solicitacao,data_envio,linha').in('codigo', [...new Set(antigos.map(a => a.codigo))]).not('aba', 'in', '("app","foto")').order('id'));
+    for (const l of lig) {
+      const a = antigos.find(x => x.id === l.req_id); if (!a) continue;
+      if (APP.includes(a.aba) && !ja.some(j => j.id === a.id)) continue;   // continua ligado ao lançamento do app
+      const n = novos.filter(x => (APP.includes(a.aba) || x.aba === a.aba) && x.codigo === a.codigo && x.data_envio === a.data_envio && (APP.includes(a.aba) || (x.solicitacao || '') === (a.solicitacao || ''))).sort((p, q) => Math.abs(p.linha - (a.linha || 0)) - Math.abs(q.linha - (a.linha || 0)))[0];
+      await sb.from('dtm_itens').update({ req_id: n ? n.id : null }).eq('id', l.id);
+    }
+  }
+  if (ja.length) await sb.from('req_pedidos').delete().in('id', ja.map(p => p.id));
+  await sb.from('config').upsert({ chave: 'enf_req_import', valor: { em: new Date().toISOString(), arquivo: nomeArq, linhas: linhas.length, colunas, principal } });
+  return { linhas: linhas.length, juntados: ja.length };
+}
+// Lança pedidos feitos pelo app (Enfermaria, foto) — entram na planilha finalizada.
+export async function lancarPedidos(itens) {
+  const r = await C.sb.from('req_pedidos').insert(itens.map(l => ({ aba: 'app', solicitacao: l.solicitacao || null, codigo: l.codigo, item: l.item || null, quantidade: l.quantidade || null, data_envio: l.data_envio || new Date().toISOString().slice(0, 10), solicitante: l.solicitante || null, origem: l.origem || null })));
+  if (r.error) throw r.error;
+}
+
+// ---------- tela (uma só: planilha de pedidos em cima, DTM embaixo) ----------
+let filtro = 'todos', verApp = false;
 export async function telaRecebimentos() {
-  const { esc } = C;
+  const { esc, sb } = C;
   C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a><div class="t1" style="margin-top:6px">📦 Recebimentos do embarque</div><div class="t2">Carregando…</div></header></div>`;
   const d = await carregar();
+  d.apps = (await sb.from('req_pedidos').select('*').in('aba', APP).order('data_envio')).data || [];
   const emb = embarque();
-  const req = d.cfg.enf_req_import;
   C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>
     <div class="t1" style="margin-top:6px">📦 Recebimentos do embarque</div>
-    <div class="t2">${emb ? `Embarque ${brD(emb.ini)} – ${brD(emb.fim)}` : 'Fora de embarque'} · planilha de pedidos ${req ? `de ${new Date(req.em).toLocaleDateString('pt-BR')}${noEmbarque(req.em, emb) ? ' ✓' : ' ⚠️ (embarque anterior)'}` : 'não enviada'}</div></header>
-    <div class="chips"><button class="chip ${aba === 'dtm' ? 'on' : ''}" data-aba="dtm">DTM (recebidos)</button><button class="chip ${aba === 'pedidos' ? 'on' : ''}" data-aba="pedidos">Planilha de pedidos</button></div>
-    <div id="rc-corpo"></div><div style="height:16px"></div></div>`;
-  C.app.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = b.dataset.aba; telaRecebimentos(); });
-  const corpo = document.getElementById('rc-corpo');
-  if (aba === 'pedidos') return telaPedidos(corpo, d);
-  telaDtm(corpo, d, emb);
+    <div class="t2">${emb ? `Embarque ${brD(emb.ini)} – ${brD(emb.fim)}` : 'Fora de embarque'}</div></header>
+    <div id="rc-ped"></div><div id="rc-dtm"></div><div style="height:16px"></div></div>`;
+  secaoPedidos(document.getElementById('rc-ped'), d, emb);
+  secaoDtm(document.getElementById('rc-dtm'), d, emb);
 }
+const recarregar = () => { const y = C.app.scrollTop; telaRecebimentos().then(() => C.app.scrollTo(0, y)); };
 
-function telaDtm(corpo, d, emb) {
-  const { esc, sb, toast } = C;
-  const deste = d.dtms.filter(x => noEmbarque(x.data, emb)), antigas = d.dtms.filter(x => !noEmbarque(x.data, emb));
-  const pend = d.itens.filter(i => !i.removido && d.ligacao.has(i.id) && !i.aplicado_em);
-  const linhaItem = i => {
-    const l = d.ligacao.get(i.id), nome = d.nomes[i.codigo] || i.descricao;
-    const st = i.removido ? '<span class="muted">removido</span>'
-      : l ? `<span style="color:${l.condicao === 'RECEBIDO' ? 'var(--navy)' : '#E09A00'}">→ sol. ${esc(l.pedido.solicitacao || '?')} de ${brD(l.pedido.data_envio)} (${esc(l.pedido.quantidade || '?')}) · <b>${l.condicao === 'RECEBIDO' ? 'recebido' : 'parcial'}</b>${i.aplicado_em ? ' · ✓ na planilha' : ''}</span>`
-      : `<span class="muted">sem pedido na planilha${i.sem_vinculo ? ' (desligado)' : ' (máquina?)'}</span>`;
-    return `<div class="item" style="align-items:flex-start;${i.removido ? 'opacity:.5' : ''}"><div class="tx" style="min-width:0">
-      <div class="a" style="font-size:14px">${esc(String(nome).slice(0, 90))}</div>
-      <div class="b"><b>${esc(i.codigo)}</b> · ${esc(String(i.quant ?? '?').replace('.', ','))} ${esc(i.unid || '')}${i.req ? ` · REQ ${esc(i.req)}` : ''}</div>
-      <div class="b">${st}</div>
-      <div style="display:flex;gap:14px;margin-top:2px">${i.removido ? `<button class="link" data-vol="${i.id}" style="font-size:12px">voltar</button>` : `<button class="link" data-qt="${i.id}" style="font-size:12px">quantidade</button><button class="link" data-rm="${i.id}" style="font-size:12px;color:var(--red2)">remover</button>${l && !i.aplicado_em ? `<button class="link" data-des="${i.id}" style="font-size:12px">não é este pedido</button>` : ''}${!l && i.sem_vinculo ? `<button class="link" data-lig="${i.id}" style="font-size:12px">procurar pedido de novo</button>` : ''}`}</div></div></div>`;
-  };
-  const bloco = x => {
-    const its = d.itens.filter(i => i.dtm_id === x.id), ok = its.filter(i => !i.removido && d.ligacao.has(i.id)).length;
-    const vis = its.filter(i => filtro === 'todos' || (filtro === 'com' ? d.ligacao.has(i.id) && !i.removido : !d.ligacao.has(i.id) && !i.removido));
-    return `<div class="cap">DTM ${esc(x.numero || '?')} · ${brD(x.data)} · ${its.length} itens · ${ok} com pedido <button class="link" data-xdtm="${x.id}" style="font-size:12px;color:var(--red2)">excluir</button></div><div class="card">${vis.map(linhaItem).join('') || '<div class="muted" style="padding:10px 16px">Nada neste filtro.</div>'}</div>`;
-  };
-  corpo.innerHTML = `<div class="card"><div class="form" style="padding-bottom:12px">
-      <div class="muted" style="margin-bottom:8px">Envie a DTM da troca de turma (pode ser mais de uma). O app liga cada item a um pedido da planilha: mesmo código, pedido feito até a data da DTM e ainda sem recebimento.</div>
-      <label class="btn" style="text-align:center;color:#fff">📄 Enviar DTM (PDF)<input type="file" id="rc-pdf" accept="application/pdf,.pdf" style="display:none"></label>
-      <div id="rc-log" class="muted" style="margin-top:6px"></div></div></div>
-    ${d.itens.length ? `<div class="chips">${[['todos', 'Todos'], ['com', 'Com pedido'], ['sem', 'Sem pedido']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}</div>` : ''}
-    ${deste.map(bloco).join('') || (emb ? '<div class="muted" style="margin:12px 16px">Nenhuma DTM deste embarque ainda.</div>' : '')}
-    ${pend.length ? `<div style="margin:12px 16px"><button class="btn" id="rc-baixar" style="width:100%">⬇️ Baixar planilha de pedidos atualizada (${pend.length} recebido${pend.length > 1 ? 's' : ''})</button><div class="muted" style="font-size:12px;margin-top:6px">Escreve só "Condição de Recebimento" e "Data de recebimento" (data da DTM). Depois é só colocar o arquivo no lugar do antigo.</div></div>` : ''}
-    ${antigas.length ? `<div class="cap">DTMs ANTERIORES</div><div class="card">${antigas.map(x => `<div class="item"><div class="tx"><div class="a">DTM ${esc(x.numero || '?')} · ${brD(x.data)}</div><div class="b">${d.itens.filter(i => i.dtm_id === x.id).length} itens</div></div><button class="link" data-xdtm="${x.id}" style="color:var(--red2)">excluir</button></div>`).join('')}</div>` : ''}`;
-  const log = m => { document.getElementById('rc-log').textContent = m; };
-  const re = () => { const y = C.app.scrollTop; telaRecebimentos().then(() => C.app.scrollTo(0, y)); };
-  corpo.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; re(); });
-  const upd = async (id, o) => { const r = await sb.from('dtm_itens').update(o).eq('id', id); if (r.error) toast(r.error.message); re(); };
-  corpo.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => upd(+b.dataset.rm, { removido: true }));
-  corpo.querySelectorAll('[data-vol]').forEach(b => b.onclick = () => upd(+b.dataset.vol, { removido: false }));
-  corpo.querySelectorAll('[data-des]').forEach(b => b.onclick = () => upd(+b.dataset.des, { sem_vinculo: true, req_id: null }));
-  corpo.querySelectorAll('[data-lig]').forEach(b => b.onclick = () => upd(+b.dataset.lig, { sem_vinculo: false }));
-  corpo.querySelectorAll('[data-qt]').forEach(b => b.onclick = () => { const i = d.itens.find(x => x.id === +b.dataset.qt); const v = prompt('Quantidade recebida:', String(i.quant ?? '')); if (v === null) return; const n = numDe(v); if (n == null) return toast('Número inválido'); upd(i.id, { quant: n }); });
-  corpo.querySelectorAll('[data-xdtm]').forEach(b => b.onclick = async () => { const x = d.dtms.find(t => t.id === +b.dataset.xdtm); if (!confirm(`Excluir a DTM ${x.numero || ''} de ${brD(x.data)} e os itens dela do app?`)) return; await sb.from('dtm').delete().eq('id', x.id); toast('DTM excluída'); re(); });
-  document.getElementById('rc-pdf').onchange = async ev => {
-    const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
-    try {
-      log('Lendo a DTM…');
-      const pdfjs = await import(PDFJS); pdfjs.GlobalWorkerOptions.workerSrc = PDFJS.replace('pdf.min.mjs', 'pdf.worker.min.mjs');
-      const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
-      const r = await lerDtmPdf(doc);
-      if (!r.itens.length) return log('Não achei itens com código Fluig neste PDF.');
-      const ja = d.dtms.find(x => x.numero && x.numero === r.numero);
-      if (!confirm(`DTM ${r.numero || '?'} de ${brD(r.data) || '?'}: ${r.itens.length} itens.${ja ? ' Ela já foi enviada — substituir?' : ''} Salvar?`)) return log('');
-      if (ja) await sb.from('dtm').delete().eq('id', ja.id);
-      const { data: nova, error } = await sb.from('dtm').insert({ numero: r.numero, data: r.data, arquivo: f.name }).select('id').single(); if (error) throw error;
-      const ins = await sb.from('dtm_itens').insert(r.itens.map(i => ({ ...i, dtm_id: nova.id }))); if (ins.error) throw ins.error;
-      toast('DTM salva'); aba = 'dtm'; re();
-    } catch (e) { log('Erro: ' + (e.message || e)); }
-  };
-  const bx = document.getElementById('rc-baixar');
-  if (bx) bx.onclick = async () => {
-    try {
-      bx.disabled = true; bx.textContent = 'Preparando…';
-      const { data: arq, error } = await sb.storage.from('compras').download(ARQ_REQ);
-      if (error || !arq) throw new Error('Envie antes a planilha de pedidos (aba "Planilha de pedidos").');
-      const req = d.cfg.enf_req_import || {};
-      const marcas = pend.map(i => { const l = d.ligacao.get(i.id); return { aba: l.pedido.aba, linha: l.pedido.linha, condicao: l.condicao, data: i.data, item: i, pedido: l.pedido }; }).filter(m => m.linha && m.data);
-      const JSZip = (await import(JSZIP)).default;
-      const out = await marcarXlsx(JSZip, new Uint8Array(await arq.arrayBuffer()), marcas, req.colunas || {});
-      // guarda: o app passa a saber que esses pedidos já estão marcados, e a cópia guardada fica igual à baixada
-      const agora = new Date().toISOString();
-      for (const m of marcas) {
-        await sb.from('dtm_itens').update({ req_id: m.pedido.id, aplicado_em: agora }).eq('id', m.item.id);
-        await sb.from('req_pedidos').update({ condicao: m.condicao, data_receb: m.data }).eq('id', m.pedido.id);
-      }
-      const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      await sb.storage.from('compras').upload(ARQ_REQ, new Blob([out], { type: tipo }), { upsert: true, contentType: tipo });
-      const nome = req.arquivo || 'Controle de Requisições.xlsx';
-      const file = new File([out], nome, { type: tipo });
-      if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: nome }); } catch (e) { if (e.name !== 'AbortError') throw e; } }
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nome; a.click(); }
-      toast(`${marcas.length} pedido(s) marcados como recebidos`); re();
-    } catch (e) { toast(e.message || String(e)); bx.disabled = false; bx.textContent = 'Baixar planilha de pedidos atualizada'; }
-  };
-}
-
-function telaPedidos(corpo, d) {
+function secaoPedidos(el, d, emb) {
   const { esc, sb, toast } = C;
   const req = d.cfg.enf_req_import;
-  corpo.innerHTML = `<div class="card"><div class="form" style="padding-bottom:12px">
-      <div class="muted" style="margin-bottom:8px">${req ? `Atual: ${esc(req.arquivo || '')} · ${req.linhas} pedidos · enviada ${new Date(req.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}${req.fotos ? ` · +${req.fotos} lidos por foto` : ''}` : 'Nenhuma enviada ainda.'}<br>Usada aqui (marcar recebidos) e na Enfermaria (pedido repetido nos últimos 3 meses).</div>
-      <label class="btn" style="text-align:center;color:#fff">📊 Enviar planilha de pedidos (.xlsx)<input type="file" id="rc-xlsx" accept=".xlsx,.xlsm" style="display:none"></label>
-      <label class="btn ghost" style="text-align:center;margin-top:8px">📷 Foto da planilha de pedidos<input type="file" id="rc-foto" accept="image/*" style="display:none"></label>
-      <div id="rc-log2" class="muted" style="margin-top:6px"></div><div id="rc-prev"></div></div></div>`;
-  const log = m => { document.getElementById('rc-log2').textContent = m; };
+  const pend = d.itens.filter(i => !i.removido && d.ligacao.get(i.id) && !d.ligacao.get(i.id).pedido.condicao && !d.ligacao.get(i.id).pedido.data_receb);
+  el.innerHTML = `<div class="cap">PLANILHA DE PEDIDOS</div><div class="card"><div class="form" style="padding-bottom:12px">
+      <div style="margin-bottom:6px">${req ? `<b>${esc(req.arquivo || 'planilha')}</b> · ${req.linhas} pedidos · enviada ${new Date(req.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })} ${noEmbarque(req.em, emb) ? '✅' : '⚠️ embarque anterior'}` : 'Nenhuma planilha ainda.'}</div>
+      ${d.apps.length ? `<div class="muted">+ <b>${d.apps.length}</b> lançamento(s) do app ainda fora da planilha <button class="link" id="rc-verapp" style="font-size:13px">${verApp ? 'esconder' : 'ver'}</button></div>` : ''}
+      ${verApp ? `<div style="margin:6px 0">${d.apps.map(p => `<div class="item" style="padding:6px 0"><div class="tx"><div class="a" style="font-size:13px">${esc(p.codigo)} · ${esc(String(p.item || '').slice(0, 60))}</div><div class="b">${esc(p.quantidade || '')} · ${brD(p.data_envio)}${p.origem ? ' · ' + esc(p.origem) : ''}</div></div><button class="link" data-xapp="${p.id}" style="color:var(--red2);font-size:12px">excluir</button></div>`).join('')}</div>` : ''}
+      ${pend.length ? `<div class="muted">+ <b>${pend.length}</b> recebido(s) da DTM para marcar</div>` : ''}
+      <label class="btn" style="text-align:center;color:#fff;margin-top:10px">📊 Enviar planilha do PC (.xlsx)<input type="file" id="rc-xlsx" accept=".xlsx,.xlsm" style="display:none"></label>
+      <div class="muted" style="font-size:12px;margin-top:4px">Junta com o que o app já tem: lançamentos por foto/Enfermaria que não estiverem nela e os recebidos das DTMs.</div>
+      <label class="btn ghost" style="text-align:center;margin-top:8px">📷 Foto de pedidos novos<input type="file" id="rc-foto" accept="image/*" style="display:none"></label>
+      ${req ? `<button class="btn ghost" id="rc-final" style="margin-top:8px;width:100%">⬇️ Baixar planilha finalizada${d.apps.length || pend.length ? ` (+${d.apps.length} lançamentos, ${pend.length} recebidos)` : ''}</button><div class="muted" style="font-size:12px;margin-top:4px">Para substituir a planilha do PC do passadiço. Ela passa a ser a base do app.</div>` : ''}
+      <div id="rc-log" class="muted" style="margin-top:6px"></div><div id="rc-prev"></div></div></div>`;
+  const log = m => { document.getElementById('rc-log').textContent = m; };
+  const va = document.getElementById('rc-verapp'); if (va) va.onclick = () => { verApp = !verApp; recarregar(); };
+  el.querySelectorAll('[data-xapp]').forEach(b => b.onclick = async () => { if (!confirm('Excluir este lançamento do app?')) return; await sb.from('req_pedidos').delete().eq('id', +b.dataset.xapp); recarregar(); });
   document.getElementById('rc-xlsx').onchange = async ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
     try {
       log('Lendo a planilha…');
-      const buf = new Uint8Array(await f.arrayBuffer());
-      const XLSX = await import(SHEETJS);
-      const { linhas, colunas } = lerRequisicoes(XLSX, buf);
-      if (!linhas.length) return log('Não achei a coluna "Numero Fluig".');
-      const datas = linhas.map(l => l.data_envio).filter(Boolean).sort();
-      if (!confirm(`${linhas.length} pedidos (${brD(datas[0]) || '?'} a ${brD(datas[datas.length - 1]) || '?'}). Substituir a planilha anterior?`)) return log('');
-      log('Guardando o arquivo…');
-      const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      const up = await sb.storage.from('compras').upload(ARQ_REQ, new Blob([buf], { type: tipo }), { upsert: true, contentType: tipo }); if (up.error) throw up.error;
-      // ligações já aplicadas: guarda a "chave" do pedido para religar depois da troca
-      const { data: lig } = await sb.from('dtm_itens').select('id,req_id').not('req_id', 'is', null);
-      const antigos = lig?.length ? ((await sb.from('req_pedidos').select('id,aba,codigo,solicitacao,data_envio,linha').in('id', lig.map(l => l.req_id))).data || []) : [];
-      let r = await sb.from('req_pedidos').delete().neq('aba', 'foto'); if (r.error) throw r.error;
-      for (let i = 0; i < linhas.length; i += 500) { r = await sb.from('req_pedidos').insert(linhas.slice(i, i + 500)); if (r.error) throw r.error; log(`Salvando… ${Math.min(i + 500, linhas.length)}/${linhas.length}`); }
-      if (antigos.length) {
-        const novos = await todasPaginas(() => sb.from('req_pedidos').select('id,aba,codigo,solicitacao,data_envio,linha').in('codigo', [...new Set(antigos.map(a => a.codigo))]).neq('aba', 'foto').order('id'));
-        for (const l of lig) {
-          const a = antigos.find(x => x.id === l.req_id); if (!a) continue;
-          const n = novos.filter(x => x.aba === a.aba && x.codigo === a.codigo && x.data_envio === a.data_envio && (x.solicitacao || '') === (a.solicitacao || '')).sort((p, q) => Math.abs(p.linha - a.linha) - Math.abs(q.linha - a.linha))[0];
-          await sb.from('dtm_itens').update({ req_id: n ? n.id : null }).eq('id', l.id);
-        }
-      }
-      const { data: fotos } = await sb.from('req_pedidos').select('id,codigo,data_envio').eq('aba', 'foto');
-      const ja = new Set(linhas.map(l => l.codigo + '|' + l.data_envio));
-      const dup = (fotos || []).filter(p => ja.has(p.codigo + '|' + p.data_envio)).map(p => p.id);
-      if (dup.length) await sb.from('req_pedidos').delete().in('id', dup);
-      await sb.from('config').upsert({ chave: 'enf_req_import', valor: { em: new Date().toISOString(), arquivo: f.name, linhas: linhas.length, colunas, fotos: (fotos || []).length - dup.length } });
-      toast('Planilha de pedidos atualizada'); telaRecebimentos();
+      const r = await importarBase(new Uint8Array(await f.arrayBuffer()), f.name, log);
+      toast(`${r.linhas} pedidos${r.juntados ? ` · ${r.juntados} lançamento(s) do app já estavam nela` : ''}`); recarregar();
     } catch (e) { log('Erro: ' + (e.message || e)); }
   };
   document.getElementById('rc-foto').onchange = async ev => {
@@ -364,20 +370,103 @@ function telaPedidos(corpo, d) {
       log('A IA está lendo a planilha… (uns 20–40 s)');
       const { data, error } = await sb.functions.invoke('ler-requisicao', { body: { foto: cam } });
       if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } throw new Error(m || error.message); }
-      const lidas = (data.linhas || []).map(l => ({ ...l, codigo: codigoFluig(l.codigo) })).filter(l => /^\d\d\.\d{6}$/.test(l.codigo || ''));
+      const lidas = (data.linhas || []).map(l => ({ ...l, codigo: codigoFluig(l.codigo), data_envio: /^\d{4}-\d\d-\d\d$/.test(l.data || '') ? l.data : null })).filter(l => /^\d\d\.\d{6}$/.test(l.codigo || ''));
       if (!lidas.length) return log('Não consegui ler pedidos nesta foto.');
+      // o que já está na planilha ou já foi lançado fica desmarcado
+      const { data: ja } = await sb.from('req_pedidos').select('codigo,data_envio').in('codigo', [...new Set(lidas.map(l => l.codigo))]);
+      const tem = new Set((ja || []).map(chaveP));
       log('');
       const prev = document.getElementById('rc-prev');
-      prev.innerHTML = `<div class="cap" style="margin-left:0">CONFIRA O QUE A IA LEU (${lidas.length})</div>${lidas.map((l, i) => `<label class="item" style="align-items:flex-start"><input type="checkbox" data-li="${i}" checked style="margin-top:4px"><div class="tx"><div class="a">${esc(l.codigo)} · ${esc(l.item || '')}</div><div class="b">${esc(l.quantidade || '')} · ${brD(l.data) || 'sem data'}${l.solicitacao ? ' · sol. ' + esc(l.solicitacao) : ''}</div></div></label>`).join('')}
-        <button class="btn" id="rc-salvar-foto" style="margin-top:8px;width:100%">Adicionar aos pedidos</button>`;
+      prev.innerHTML = `<div class="cap" style="margin-left:0">CONFIRA O QUE A IA LEU (${lidas.length})</div>${lidas.map((l, i) => `<label class="item" style="align-items:flex-start"><input type="checkbox" data-li="${i}" ${tem.has(chaveP(l)) ? '' : 'checked'} style="margin-top:4px"><div class="tx"><div class="a">${esc(l.codigo)} · ${esc(l.item || '')}</div><div class="b">${esc(l.quantidade || '')} · ${brD(l.data_envio) || 'sem data (fica hoje)'}${l.solicitacao ? ' · sol. ' + esc(l.solicitacao) : ''}${tem.has(chaveP(l)) ? ' · <b>já está na planilha</b>' : ''}</div></div></label>`).join('')}
+        <button class="btn" id="rc-salvar-foto" style="margin-top:8px;width:100%">Lançar na planilha</button>`;
       document.getElementById('rc-salvar-foto').onclick = async () => {
         const ok = [...prev.querySelectorAll('[data-li]')].filter(c => c.checked).map(c => lidas[+c.dataset.li]);
         if (!ok.length) return toast('Nada marcado');
-        const r = await sb.from('req_pedidos').insert(ok.map(l => ({ aba: 'foto', solicitacao: l.solicitacao || null, codigo: l.codigo, item: l.item || null, quantidade: l.quantidade || null, data_envio: /^\d{4}-\d\d-\d\d$/.test(l.data || '') ? l.data : new Date().toISOString().slice(0, 10) })));
-        if (r.error) return toast(r.error.message);
-        await sb.from('config').upsert({ chave: 'enf_req_import', valor: { ...(req || { linhas: 0, arquivo: 'só fotos', colunas: {} }), em: req?.em || new Date().toISOString(), fotos: (req?.fotos || 0) + ok.length } });
-        toast(`${ok.length} pedido(s) adicionados`); telaRecebimentos();
+        try { await lancarPedidos(ok.map(l => ({ ...l, origem: l.origem || null }))); toast(`${ok.length} pedido(s) lançados`); recarregar(); } catch (e) { toast(e.message); }
       };
+    } catch (e) { log('Erro: ' + (e.message || e)); }
+  };
+  const fin = document.getElementById('rc-final');
+  if (fin) fin.onclick = async () => {
+    try {
+      fin.disabled = true; fin.textContent = 'Montando a planilha…';
+      const { data: arq, error } = await sb.storage.from('compras').download(ARQ_REQ);
+      if (error || !arq) throw new Error('Não achei a planilha guardada. Envie a do PC de novo.');
+      const req = d.cfg.enf_req_import || {};
+      const ordem = await todasPaginas(() => sb.from('req_pedidos').select('linha,data_envio').eq('aba', req.principal).order('linha'));
+      const ligApp = new Map();
+      const marcas = [];
+      for (const i of pend) {
+        const l = d.ligacao.get(i.id);
+        if (APP.includes(l.pedido.aba)) ligApp.set(l.pedido.id, { condicao: l.condicao, data_receb: i.data });
+        else marcas.push({ aba: l.pedido.aba, linha: l.pedido.linha, condicao: l.condicao, data: i.data });
+      }
+      const novas = d.apps.map(p => ({ ...p, ...(ligApp.get(p.id) || {}) }));
+      const JSZip = (await import(JSZIP)).default;
+      const out = await finalizarXlsx(JSZip, new Uint8Array(await arq.arrayBuffer()), { colunas: req.colunas || {}, principal: req.principal, ordem, marcas, novas });
+      const agora = new Date().toISOString();
+      for (const i of pend) await sb.from('dtm_itens').update({ req_id: d.ligacao.get(i.id).pedido.id, aplicado_em: agora }).eq('id', i.id);
+      const nome = (req.arquivo || 'Controle de Requisições.xlsx').replace(/^[0-9a-f]{8}-/, '');
+      await importarBase(out, nome, m => { fin.textContent = m; });
+      const tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      const file = new File([out], nome, { type: tipo });
+      if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: nome }); } catch (e) { if (e.name !== 'AbortError') throw e; } }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nome; a.click(); }
+      toast('Planilha finalizada'); recarregar();
+    } catch (e) { toast(e.message || String(e)); fin.disabled = false; fin.textContent = 'Baixar planilha finalizada'; }
+  };
+}
+
+function secaoDtm(el, d, emb) {
+  const { esc, sb, toast } = C;
+  const deste = d.dtms.filter(x => noEmbarque(x.data, emb)), antigas = d.dtms.filter(x => !noEmbarque(x.data, emb));
+  const linhaItem = i => {
+    const l = d.ligacao.get(i.id), nome = d.nomes[i.codigo] || i.descricao;
+    const feito = l && (l.pedido.condicao || l.pedido.data_receb);
+    const st = i.removido ? '<span class="muted">removido</span>'
+      : l ? `<span style="color:${l.condicao === 'RECEBIDO' ? 'var(--navy)' : '#E09A00'}">→ ${APP.includes(l.pedido.aba) ? 'lançamento do app' : 'sol. ' + esc(l.pedido.solicitacao || '?')} de ${brD(l.pedido.data_envio)} (${esc(l.pedido.quantidade || '?')}) · <b>${l.condicao === 'RECEBIDO' ? 'recebido' : 'parcial'}</b>${feito ? ' · ✓ na planilha' : ''}</span>`
+      : `<span class="muted">sem pedido na planilha${i.sem_vinculo ? ' (desligado)' : ' (máquina?)'}</span>`;
+    return `<div class="item" style="align-items:flex-start;${i.removido ? 'opacity:.5' : ''}"><div class="tx" style="min-width:0">
+      <div class="a" style="font-size:14px">${esc(String(nome).slice(0, 90))}</div>
+      <div class="b"><b>${esc(i.codigo)}</b> · ${esc(String(i.quant ?? '?').replace('.', ','))} ${esc(i.unid || '')}${i.req ? ` · REQ ${esc(i.req)}` : ''}</div>
+      <div class="b">${st}</div>
+      <div style="display:flex;gap:14px;margin-top:2px">${i.removido ? `<button class="link" data-vol="${i.id}" style="font-size:12px">voltar</button>` : `<button class="link" data-qt="${i.id}" style="font-size:12px">quantidade</button><button class="link" data-rm="${i.id}" style="font-size:12px;color:var(--red2)">remover</button>${l && !feito ? `<button class="link" data-des="${i.id}" style="font-size:12px">não é este pedido</button>` : ''}${!l && i.sem_vinculo ? `<button class="link" data-lig="${i.id}" style="font-size:12px">procurar pedido de novo</button>` : ''}`}</div></div></div>`;
+  };
+  const bloco = x => {
+    const its = d.itens.filter(i => i.dtm_id === x.id), ok = its.filter(i => !i.removido && d.ligacao.has(i.id)).length;
+    const vis = its.filter(i => filtro === 'todos' || (filtro === 'com' ? d.ligacao.has(i.id) && !i.removido : !d.ligacao.has(i.id) && !i.removido));
+    return `<div class="cap" style="text-transform:none">DTM ${esc(x.numero || '?')} · ${brD(x.data)} · ${its.length} itens · ${ok} com pedido <button class="link" data-xdtm="${x.id}" style="font-size:12px;color:var(--red2)">excluir</button></div><div class="card">${vis.map(linhaItem).join('') || '<div class="muted" style="padding:10px 16px">Nada neste filtro.</div>'}</div>`;
+  };
+  el.innerHTML = `<div class="cap">DTM · MATERIAL RECEBIDO NA TROCA DE TURMA</div><div class="card"><div class="form" style="padding-bottom:12px">
+      <div class="muted" style="margin-bottom:8px">Pode enviar mais de uma. Cada item é ligado a um pedido da planilha (mesmo código, pedido feito até a data da DTM e ainda sem recebimento).</div>
+      <label class="btn" style="text-align:center;color:#fff">📄 Enviar DTM (PDF)<input type="file" id="rc-pdf" accept="application/pdf,.pdf" style="display:none"></label>
+      <div id="rc-log3" class="muted" style="margin-top:6px"></div></div></div>
+    ${d.itens.length ? `<div class="chips">${[['todos', 'Todos'], ['com', 'Com pedido'], ['sem', 'Sem pedido']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}</div>` : ''}
+    ${deste.map(bloco).join('') || (emb ? '<div class="muted" style="margin:12px 16px">Nenhuma DTM deste embarque ainda.</div>' : '')}
+    ${antigas.length ? `<div class="cap">DTMs ANTERIORES</div><div class="card">${antigas.map(x => `<div class="item"><div class="tx"><div class="a">DTM ${esc(x.numero || '?')} · ${brD(x.data)}</div><div class="b">${d.itens.filter(i => i.dtm_id === x.id).length} itens</div></div><button class="link" data-xdtm="${x.id}" style="color:var(--red2)">excluir</button></div>`).join('')}</div>` : ''}`;
+  const log = m => { document.getElementById('rc-log3').textContent = m; };
+  el.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; recarregar(); });
+  const upd = async (id, o) => { const r = await sb.from('dtm_itens').update(o).eq('id', id); if (r.error) toast(r.error.message); recarregar(); };
+  el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => upd(+b.dataset.rm, { removido: true }));
+  el.querySelectorAll('[data-vol]').forEach(b => b.onclick = () => upd(+b.dataset.vol, { removido: false }));
+  el.querySelectorAll('[data-des]').forEach(b => b.onclick = () => upd(+b.dataset.des, { sem_vinculo: true, req_id: null }));
+  el.querySelectorAll('[data-lig]').forEach(b => b.onclick = () => upd(+b.dataset.lig, { sem_vinculo: false }));
+  el.querySelectorAll('[data-qt]').forEach(b => b.onclick = () => { const i = d.itens.find(x => x.id === +b.dataset.qt); const v = prompt('Quantidade recebida:', String(i.quant ?? '')); if (v === null) return; const n = numDe(v); if (n == null) return toast('Número inválido'); upd(i.id, { quant: n }); });
+  el.querySelectorAll('[data-xdtm]').forEach(b => b.onclick = async () => { const x = d.dtms.find(t => t.id === +b.dataset.xdtm); if (!confirm(`Excluir a DTM ${x.numero || ''} de ${brD(x.data)} e os itens dela do app?`)) return; await sb.from('dtm').delete().eq('id', x.id); toast('DTM excluída'); recarregar(); });
+  document.getElementById('rc-pdf').onchange = async ev => {
+    const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+    try {
+      log('Lendo a DTM…');
+      const pdfjs = await import(PDFJS); pdfjs.GlobalWorkerOptions.workerSrc = PDFJS.replace('pdf.min.mjs', 'pdf.worker.min.mjs');
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+      const r = await lerDtmPdf(doc);
+      if (!r.itens.length) return log('Não achei itens com código Fluig neste PDF.');
+      const ja = d.dtms.find(x => x.numero && x.numero === r.numero);
+      if (!confirm(`DTM ${r.numero || '?'} de ${brD(r.data) || '?'}: ${r.itens.length} itens.${ja ? ' Ela já foi enviada — substituir?' : ''} Salvar?`)) return log('');
+      if (ja) await sb.from('dtm').delete().eq('id', ja.id);
+      const { data: nova, error } = await sb.from('dtm').insert({ numero: r.numero, data: r.data, arquivo: f.name }).select('id').single(); if (error) throw error;
+      const ins = await sb.from('dtm_itens').insert(r.itens.map(i => ({ ...i, dtm_id: nova.id }))); if (ins.error) throw ins.error;
+      toast('DTM salva'); recarregar();
     } catch (e) { log('Erro: ' + (e.message || e)); }
   };
 }
