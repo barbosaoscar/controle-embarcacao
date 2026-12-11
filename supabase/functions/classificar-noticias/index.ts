@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
       const corpo = JSON.stringify({
         model: Deno.env.get('MODELO_IA') || 'claude-haiku-5-5',
         max_tokens: 1500,
-        messages: [{ role: 'user', content: `${PROMPT}\n\nFONTE: ${n.fonte}\nDATA: ${n.publicado || '?'}\nTÍTULO: ${n.titulo}\nTEXTO:\n${String(n.texto || '').slice(0, 7000)}` }],
+        messages: [{ role: 'user', content: `${PROMPT}\n\nFONTE: ${n.fonte}\nDATA: ${n.publicado || '?'}\nTÍTULO: ${n.titulo}\nRESUMO DA NOTÍCIA:\n${String(n.texto || '').slice(0, 1200)}` }],
       });
       let r: Response | null = null, j: any = null;
       for (let t = 0; t < 3; t++) {

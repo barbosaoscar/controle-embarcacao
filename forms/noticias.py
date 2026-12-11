@@ -41,6 +41,19 @@ def texto_de(pagina):
     return re.sub(r'\n\s*\n+', '\n', s).strip()
 
 
+def resumo_de(pagina):
+    """Resumo que a própria página já traz (meta description / og:description)."""
+    for pad in (r'<meta[^>]+property="og:description"[^>]+content="([^"]*)"', r'<meta[^>]+name="description"[^>]+content="([^"]*)"',
+                r'<meta[^>]+content="([^"]*)"[^>]+(?:property="og:description"|name="description")'):
+        m = re.search(pad, pagina, re.I)
+        if m and len(m.group(1).strip()) > 30:
+            return html.unescape(m.group(1)).strip()
+    return ''
+
+
+ECONOMIA = 900   # caracteres mandados à IA: título + resumo/começo da notícia (bem mais barato que o texto inteiro)
+
+
 def data_de(txt):
     m = re.search(r'\b(\d{1,2})\s+(jan|feb|fev|mar|apr|abr|may|mai|jun|jul|aug|ago|sep|set|oct|out|nov|dec|dez)[a-zç]*\.?\s+(20\d\d)\b', txt, re.I)
     if m:
@@ -115,10 +128,13 @@ def coletar_links():
         linhas = []
         for u, t in itens:
             try:
-                txt = texto_de(get(u))
+                pag = get(u)
+                txt = texto_de(pag)
                 i = txt.find(t[:40])
-                corpo = txt[i:] if i >= 0 else txt
-                linhas.append({'fonte': fonte, 'url': u, 'titulo': t, 'publicado': data_de(corpo[:1500]) or data_de(txt), 'texto': corpo[:8000]})
+                corpo = txt[i + len(t):] if i >= 0 else txt
+                res = resumo_de(pag)
+                curto = (res + '\n' if res else '') + corpo.strip()
+                linhas.append({'fonte': fonte, 'url': u, 'titulo': t, 'publicado': data_de(corpo[:1500]) or data_de(txt), 'texto': curto[:ECONOMIA]})
                 time.sleep(1)
             except Exception as e:
                 print(f'  {fonte}: falhou ao abrir um item ({type(e).__name__})')
@@ -169,7 +185,8 @@ def coletar_rss():
             corpo = texto_de(limpa(tag('content:encoded')) or limpa(tag('description')))
             pub = limpa(tag('pubDate'))
             if u and t:
-                itens.append({'fonte': fonte, 'url': u, 'titulo': t[:300], 'publicado': data_de(pub), 'texto': corpo[:8000]})
+                desc = texto_de(limpa(tag('description')))
+                itens.append({'fonte': fonte, 'url': u, 'titulo': t[:300], 'publicado': data_de(pub), 'texto': (desc if len(desc) > 80 else corpo)[:ECONOMIA]})
         primeira = conta_fonte(fonte) == 0
         tem = ja_tem([i['url'] for i in itens])
         novas = [i for i in itens if i['url'] not in tem][: (6 if primeira else 15)]

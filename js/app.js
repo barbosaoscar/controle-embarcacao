@@ -383,7 +383,7 @@ async function calendarioSemana(occ) {
     : `<div class="week calsem">${dias.map((dt, i) => botao(dt, isos[i])).join('')}</div>`;
   el.innerHTML = `<div class="calsem-nav"><button class="link" id="cs-ant">‹</button><span>${mes ? R.MESES[dias[0].getMonth()] + ' ' + dias[0].getFullYear() : R.br(dias[0], false) + ' – ' + R.br(dias[6], false)}</span><button class="link" id="cs-prox">›</button></div>
     ${grade}
-    <div style="text-align:right;margin:2px 0 4px"><button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
+    <div style="display:flex;justify-content:space-between;margin:2px 0 4px">${isos.includes(R.iso(h)) ? '<span></span>' : '<button class="link" id="cs-hoje" style="font-size:12px">↺ Voltar para hoje</button>'}<button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
       ${lista.length ? lista.map((x, i) => `<div class="calsem-it">${x.cat === 'bandeira' ? '<span>🚩</span>' : x.cat === 'lembrete' ? '<span>🔔</span>' : `<i style="background:${CAT_FEITO[x.cat].cor}"></i>`}<span style="flex:1">${esc(x.titulo)}${x.sub ? `<br><span class="muted" style="font-size:12px">${esc(x.sub)}</span>` : ''}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : x.lb ? `<button class="link" data-lbok="${esc(x.lb)}" style="font-size:12px">concluir</button>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}
       <div style="text-align:right;margin-top:4px"><button class="link" id="cs-lemb" style="font-size:12px">＋ Lembrete neste dia</button></div></div>
@@ -416,6 +416,8 @@ async function calendarioSemana(occ) {
     else S.calSem = (S.calSem || 0) + n;
     S.calDia = null; calendarioSemana(occ);
   };
+  const bh = el.querySelector('#cs-hoje');
+  if (bh) bh.onclick = () => { S.calSem = 0; S.calMesRef = null; S.calDia = R.iso(h); calendarioSemana(occ); };
   el.querySelector('#cs-ant').onclick = () => passo(-1);
   el.querySelector('#cs-prox').onclick = () => passo(1);
   el.querySelector('#cs-modo').onclick = () => {
@@ -1292,7 +1294,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '90 · 11/12';
+const VERSAO_APP = '91 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
