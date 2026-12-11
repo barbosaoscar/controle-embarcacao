@@ -95,13 +95,13 @@ function recortar(f) {
 
 export async function telaFluig() {
   const { sb, esc } = C;
-  const [{ data: lista }, { data: cfg }, { data: rec }] = await Promise.all([
+  const [{ data: lista }, { data: rec }, { data: cfg }] = await Promise.all([
     sb.from('lista_compras').select('*').order('comprado').order('criado_em', { ascending: false }),
     sb.from('fluig_cacas').select('id,criado_em,foto,texto,status,grupos,erro').order('id', { ascending: false }).limit(8),
     sb.from('config').select('valor').eq('chave', 'fluig_import').maybeSingle(),
   ]);
   const itens = lista || [];
-  recentes = rec || []; if (recentes.some(r => r.status === 'processando')) vigiar();
+  recentes = Array.isArray(rec) ? rec : []; if (recentes.some(r => r.status === 'processando')) vigiar();
   const abertos = itens.filter(i => !i.comprado).length;
   const vinc = vincularA && itens.find(i => i.id === vincularA);
   C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#mais">‹ Mais</a>
