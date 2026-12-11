@@ -1,4 +1,4 @@
-// VERSÃO 10 (10/12/2026) — confira esta linha no Supabase depois de colar
+// VERSÃO 11 (11/12/2026) — PDF escaneado até 20 MB, imagem até 5 MB, PDF com texto sem limite
 // Edge Function do Supabase: lê um certificado (PDF ou foto) com o Claude Haiku e devolve tripulante, tipo e datas.
 // A chave fica só no Supabase (Edge Functions → Secrets → ANTHROPIC_API_KEY). Nunca no app nem no GitHub.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -32,14 +32,17 @@ Deno.serve(async (req) => {
     });
     const { data: arq, error } = await sb.storage.from('certificados').download(caminho);
     if (error || !arq) return resp({ erro: 'Sem acesso ao arquivo' }, 403);
-    if (arq.size > 9 * 1024 * 1024) return resp({ erro: 'Arquivo maior que 9 MB' }, 413);
 
     // Econômico: se o app já extraiu o texto do PDF, manda só o texto. Senão, manda o arquivo (escaneado ou foto).
     let bloco: any;
     if (texto && String(texto).trim().length > 100) {
       bloco = { type: 'text', text: 'TEXTO EXTRAÍDO DO CERTIFICADO:\n' + String(texto).slice(0, 6000) };
     } else {
-      const tipo = arq.type || (caminho.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      // A IA aceita até 32 MB por envio (o arquivo cresce ~1/3 em base64): PDF escaneado até 20 MB; imagem até 5 MB.
+      const tipo0 = arq.type || (caminho.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      if (tipo0 === 'application/pdf' && arq.size > 20 * 1024 * 1024) return resp({ erro: 'PDF escaneado maior que 20 MB' }, 413);
+      if (tipo0 !== 'application/pdf' && arq.size > 5 * 1024 * 1024) return resp({ erro: 'Imagem maior que 5 MB' }, 413);
+      const tipo = tipo0;
       const dados = b64(await arq.arrayBuffer());
       bloco = tipo === 'application/pdf'
         ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: dados } }

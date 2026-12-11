@@ -249,20 +249,33 @@ async function receber(arquivos, preTrip) {
   await trab();   // um por vez: evita estourar o limite por minuto da conta nova da Anthropic
 }
 
+async function reduzirImagem(f) {
+  const im = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = URL.createObjectURL(f); });
+  const k = Math.min(1, 2600 / Math.max(im.naturalWidth, im.naturalHeight));
+  const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+  URL.revokeObjectURL(im.src);
+  return new Promise(ok => cv.toBlob(b => ok(new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.88));
+}
+
 async function ler(x, preTrip) {
   const { sb } = C;
   // PDF pesado (ex.: certificado da Chouest com 9 MB): a IA lê uma cópia aliviada; o original continua com você
   if (x.arquivo.size > 3 * 1024 * 1024 && tipoMime(x.arquivo) === 'application/pdf') {
     x.leitura = await aliviarPdf(x.arquivo).catch(() => null);
   }
-  const paraLer = x.leitura || x.arquivo;
-  if (paraLer.size > 9 * 1024 * 1024) { x.estado = 'pronto'; x.erro = 'Arquivo maior que 9 MB, a IA não lê.'; return redesenharFila(); }
-  x.caminho = `entrada/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext(x.arquivo.name)}`;
-  const up = await sb.storage.from('certificados').upload(x.caminho, paraLer, { contentType: tipoMime(x.arquivo) });
+  let paraLer = x.leitura || x.arquivo;
+  // Foto grande: a IA aceita imagem de até 5 MB, então manda uma cópia reduzida (o original continua com você).
+  if (tipoMime(x.arquivo).startsWith('image/') && paraLer.size > 4.5 * 1024 * 1024) paraLer = x.leitura = await reduzirImagem(paraLer).catch(() => paraLer);
+  // PDF: com texto, a IA lê só o texto (tamanho não importa); escaneado vai inteiro, até 20 MB (limite da IA: 32 MB por envio).
+  const textoPdf = tipoMime(x.arquivo) === 'application/pdf' ? await textoDoPdf(paraLer).catch(() => null) : null;
+  if (!textoPdf && paraLer.size > 20 * 1024 * 1024) { x.estado = 'pronto'; x.erro = 'Arquivo escaneado maior que 20 MB, a IA não lê.'; return redesenharFila(); }
+  x.caminho = `entrada/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${paraLer.type === 'image/jpeg' && paraLer !== x.arquivo ? 'jpg' : ext(x.arquivo.name)}`;
+  const up = await sb.storage.from('certificados').upload(x.caminho, paraLer, { contentType: paraLer.type || tipoMime(x.arquivo) });
   if (up.error) { x.estado = 'pronto'; x.erro = 'Falha no envio: ' + up.error.message + '.'; x.caminho = null; return redesenharFila(); }
   x.estado = 'lendo'; redesenharFila();
   try {
-    const texto = tipoMime(x.arquivo) === 'application/pdf' ? await textoDoPdf(paraLer) : null;
+    const texto = textoPdf;
     x.modo = texto ? 'texto' : 'imagem';
     const { data, error } = await sb.functions.invoke('ler-certificado', { body: {
       caminho: x.caminho, texto,
@@ -360,7 +373,7 @@ async function salvar(x, lote = false) {
   try {
     // 1. arquivo: se o envio para leitura falhou, sobe agora
     if (!x.caminho) {
-      x.caminho = `entrada/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext(x.arquivo.name)}`;
+      x.caminho = `entrada/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${paraLer.type === 'image/jpeg' && paraLer !== x.arquivo ? 'jpg' : ext(x.arquivo.name)}`;
       const up = await sb.storage.from('certificados').upload(x.caminho, x.arquivo, { contentType: tipoMime(x.arquivo) });
       if (up.error) throw up.error;
     }
