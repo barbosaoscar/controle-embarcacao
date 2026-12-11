@@ -80,9 +80,9 @@ Deno.serve(async (req) => {
     if (!listas.some(l => l.length) && errBusca) throw new Error('busca na lista: ' + errBusca);
 
     // 3. ordenar do mais ao menos provável — uma chamada só para todos os objetos
-    const blocosTxt = objs.map((id: any, k: number) => listas[k].length ? `### OBJETO ${k + 1}: ${id.o_que_e} (${(id.nomes || []).join(', ')}) ${id.medidas || ''} ${id.marca || ''} ${id.pn || ''}\n` + listas[k].map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.bloqueado ? ' | BLOQUEADO' : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 140) : ''}`).join('\n') : '').filter(Boolean).join('\n\n');
+    const blocosTxt = objs.map((id: any, k: number) => listas[k].length ? `### OBJETO ${k + 1}: ${id.o_que_e} (${(id.nomes || []).join(', ')}) ${id.medidas || ''} ${id.marca || ''} ${id.pn || ''}\n` + listas[k].map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 140) : ''}`).join('\n') : '').filter(Boolean).join('\n\n');
     let ord: any = { objetos: [] };
-    if (blocosTxt) ord = await ia(chave, leve, [{ type: 'text', text: `Para cada OBJETO abaixo há candidatos do catálogo. Ordene os candidatos de cada objeto do MAIS para o MENOS provável (só os que fazem sentido, até 12 por objeto). Se a obs. de um bloqueado indicar o código substituto, diga no motivo. Motivos curtos, em português. Use a ferramenta "resposta".\n\n${blocosTxt}` }], S_ORD, 4000);
+    if (blocosTxt) ord = await ia(chave, leve, [{ type: 'text', text: `Para cada OBJETO abaixo há candidatos do catálogo. Ordene os candidatos de cada objeto do MAIS para o MENOS provável (só os que fazem sentido, até 12 por objeto). Se a obs. de um candidato indicar outro código (substituto), diga no motivo. Motivos curtos, em português. Use a ferramenta "resposta".\n\n${blocosTxt}` }], S_ORD, 4000);
     const grupos = objs.map((id: any, k: number) => {
       const cands = listas[k], o = lista(ord.objetos).find((x: any) => Number(x.objeto) === k + 1) || { ordem: [] };
       const usados = new Set<number>();

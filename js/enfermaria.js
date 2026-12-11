@@ -101,6 +101,21 @@ export function caixaPeloNome(nome) {
 const fimDoMes = (a, m) => new Date(a, m + 1, 0);   // m: 0-11, aceita estouro
 const isoD = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 
+// Pedido recente já chegou? Procura no inventário lote(s) "novos" (vencimento 6 meses ou mais depois do pedido)
+// cuja quantidade bate com o pedido (nº de caixas × tamanho da caixa): um lote sozinho, dois somados ou todos os novos.
+export function chegou(p, lotes, caixa) {
+  const n = parseFloat(String(p.quantidade || '').replace(',', '.').match(/[\d.]+/)?.[0]);
+  if (!n || !p.data_envio) return { chegou: null };
+  const esperado = Math.round(n * caixa);
+  const dc = new Date(p.data_envio + 'T12:00:00'); dc.setMonth(dc.getMonth() + 6); const corte = isoD(dc);
+  const novos = lotes.filter(l => l.venc && l.venc >= corte && l.qtd > 0).sort((a, b) => b.venc.localeCompare(a.venc));
+  const fmt = ls => ls.map(l => `${l.qtd} venc. ${l.venc.slice(5, 7)}/${l.venc.slice(0, 4)}`).join(' + ');
+  const um = novos.find(l => l.qtd === esperado); if (um) return { chegou: true, esperado, prova: fmt([um]) };
+  for (let i = 0; i < novos.length; i++) for (let j = i + 1; j < novos.length; j++) if (novos[i].qtd + novos[j].qtd === esperado) return { chegou: true, esperado, prova: fmt([novos[i], novos[j]]) };
+  if (novos.length > 2 && novos.reduce((a, l) => a + l.qtd, 0) === esperado) return { chegou: true, esperado, prova: fmt(novos) };
+  return { chegou: false, esperado };
+}
+
 // linhas: inventário; nomes: {codigo:{produto,bloqueado}}; caixas: {codigo:n}; pedidos: req_pedidos recentes; desemb: Date
 export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], desemb, hoje }) {
   const limite = isoD(fimDoMes(desemb.getFullYear(), desemb.getMonth() + 3));
@@ -120,7 +135,7 @@ export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], desemb
     const caixa = caixas[it.codigo] || caixaPeloNome(fl.produto);
     const falta = Math.max(0, it.prot - efetivo);
     const ped = pedidos.filter(p => p.codigo === it.codigo).sort((a, b) => (b.data_envio || '').localeCompare(a.data_envio || ''))
-      .map(p => ({ ...p, dias: p.data_envio ? Math.round((new Date(hojeIso) - new Date(p.data_envio)) / 864e5) : null }));
+      .map(p => ({ ...p, dias: p.data_envio ? Math.round((new Date(hojeIso) - new Date(p.data_envio)) / 864e5) : null, ...chegou(p, it.lotes, caixa) }));
     let tipo = null, motivo = '';
     if (efetivo < it.min) { tipo = 'obrig'; motivo = it.total < it.min ? 'abaixo do mínimo' : 'vence e fica abaixo do mínimo'; }
     else if (efetivo < it.prot) { tipo = 'opc'; motivo = 'entre o mínimo e a prot'; }
@@ -183,7 +198,7 @@ export async function telaEnfermaria() {
 
 function resumo(corpo, d) {
   const { esc } = C;
-  const recentes = d.itens.filter(i => i.tipo && i.pedidos.length).length;
+  const recentes = d.itens.filter(i => i.tipo && i.pedidos.length).length, aCaminho = d.itens.filter(i => i.tipo && i.pedidos.some(p => p.chegou === false)).length;
   const n = (v, cor, rot, sub) => `<div style="flex:1;min-width:46%;background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 1px 2px rgba(0,0,0,.06)"><div style="font-size:30px;font-weight:800;color:${cor}">${v}</div><div style="font-weight:700">${rot}</div><div class="muted" style="font-size:12px">${sub}</div></div>`;
   corpo.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:10px;margin:0 16px">
       ${n(d.abaixoMin.length, d.abaixoMin.length ? 'var(--red2)' : 'var(--navy)', 'Abaixo do mínimo', 'hoje, somando os lotes')}
@@ -191,7 +206,7 @@ function resumo(corpo, d) {
       ${n(d.obrig.length, d.obrig.length ? 'var(--red2)' : 'var(--navy)', 'Pedido obrigatório', 'fica abaixo do mínimo')}
       ${n(d.opc.length, 'var(--navy)', 'Opcionais', 'entre o mínimo e a prot')}
     </div>
-    ${recentes ? `<div class="card" style="margin-top:10px"><div class="item"><span style="font-size:20px">🔁</span><div class="tx"><div class="a">${recentes} já pedido(s) nos últimos 3 meses</div><div class="b">aparecem marcados na aba Pedido</div></div></div></div>` : ''}
+    ${recentes ? `<div class="card" style="margin-top:10px"><div class="item"><span style="font-size:20px">🔁</span><div class="tx"><div class="a">${recentes} item(ns) a pedir já pedido(s) nos últimos 3 meses</div><div class="b">${aCaminho ? `${aCaminho} parece(m) ainda não ter chegado · ` : ''}detalhes na aba Pedido</div></div></div></div>` : ''}
     ${d.abaixoMin.length ? `<div class="cap">ABAIXO DO MÍNIMO</div><div class="card">${d.abaixoMin.map(i => `<div class="item"><div class="tx"><div class="a">${esc(i.ident)} · ${esc(curto(i.produto))}</div><div class="b">tem ${i.total} · mínimo ${i.min} · prot ${i.prot}</div></div></div>`).join('')}</div>` : ''}
     ${d.lotesVencendo.length ? `<div class="cap">VENCEM ATÉ ${mesAno(d.limite).toUpperCase()}</div><div class="card">${d.lotesVencendo.map(l => `<div class="item"><div class="tx"><div class="a">${esc(l.ident)} · ${esc(curto(l.produto))}</div><div class="b">${l.qtd} un · vence ${brD(l.venc)}${l.lote ? ' · lote ' + esc(l.lote) : ''}</div></div></div>`).join('')}</div>` : ''}`;
 }
@@ -204,8 +219,8 @@ function pedido(corpo, d) {
       <button class="ck ${marcados.has(i.chave) ? 'on' : ''}" data-mk="${esc(i.chave)}" style="flex:none">${marcados.has(i.chave) ? '✓' : ''}</button>
       <div class="tx" style="min-width:0"><div class="a">${esc(i.ident)} · ${esc(curto(i.produto))}</div>
         <div class="b">tem ${i.total}${i.vence ? ` (vencem ${i.vence})` : ''} · mín ${i.min} · prot ${i.prot} → faltam <b>${i.falta}</b></div>
-        <div class="b">Fluig <b>${esc(i.codigo)}</b> · cx c/ ${i.caixa} <button class="link" data-cx="${esc(i.codigo)}" style="font-size:12px;padding:0 4px">alterar</button>${i.bloqueado ? ' · <span style="color:#E09A00">bloqueado na lista de produtos</span>' : ''}</div>
-        ${p ? `<div class="b" style="color:var(--red2)">🔁 pedido há ${p.dias} dias (${brD(p.data_envio)}${p.quantidade ? ' · ' + esc(p.quantidade) : ''}${p.solicitacao ? ' · sol. ' + esc(p.solicitacao) : ''})${i.pedidos.length > 1 ? ` +${i.pedidos.length - 1}` : ''}</div>` : ''}
+        <div class="b">Fluig <b>${esc(i.codigo)}</b> · cx c/ ${i.caixa} <button class="link" data-cx="${esc(i.codigo)}" style="font-size:12px;padding:0 4px">alterar</button></div>
+        ${i.pedidos.map(p => `<div class="b" style="color:${p.chegou ? 'var(--navy)' : 'var(--red2)'}">🔁 pedido há ${p.dias} dias (${brD(p.data_envio)}${p.quantidade ? ' · ' + esc(p.quantidade) : ''}${p.solicitacao ? ' · sol. ' + esc(p.solicitacao) : ''})<br>${p.chegou ? `✅ parece que já chegou: ${esc(p.prova)}` : p.chegou === false ? `⏳ não achei no inventário lote novo que bata com ${p.esperado} — pode estar a caminho` : ''}</div>`).join('')}
       </div>
       <div style="flex:none;text-align:center"><input type="number" inputmode="numeric" min="0" data-q="${esc(i.chave)}" value="${cx}" style="width:58px;text-align:center"><div class="muted" style="font-size:11px">caixas</div></div></div>`;
   };

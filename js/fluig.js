@@ -1,6 +1,6 @@
 // 🔎 Caça Fluig + 🛒 Lista de compras (só o admin).
 // Foto/câmera ou texto → a IA identifica o item e ordena os candidatos da lista de produtos da empresa
-// (liberados primeiro; bloqueados em cinza, porque a observação às vezes diz qual código substituiu).
+// (a coluna "bloqueado" da lista de produtos é ignorada: o Oscar conferiu e os códigos estão válidos; a observação aparece porque às vezes cita outro código).
 // Busca digitada e lista de compras não gastam IA.
 let C;   // { sb, R, esc, toast, app }
 export function initFluig(ctx) { C = ctx; }
@@ -165,10 +165,10 @@ function desenharLista(corpo, itens) {
 // ---------- caçar ----------
 function desenharCacar(corpo, vinc) {
   const { sb, esc, toast } = C;
-  const cartao = g => (c, i) => `<div class="item" style="align-items:flex-start;${c.bloqueado ? 'opacity:.6;filter:grayscale(1)' : ''}">
+  const cartao = g => (c, i) => `<div class="item" style="align-items:flex-start;">
       <div style="min-width:26px;font-weight:800;color:var(--mut)">${c.fraco ? '' : i + 1}</div>
       <div class="tx" style="min-width:0"><div class="a">${esc(c.produto)}</div>
-        <div class="b"><b>Fluig ${esc(c.codigo)}</b>${c.pn ? ` · PN ${esc(c.pn)}` : ''} · ${esc(c.unidade || '')}${c.bloqueado ? ' · <b>BLOQUEADO</b>' : ''}</div>
+        <div class="b"><b>Fluig ${esc(c.codigo)}</b>${c.pn ? ` · PN ${esc(c.pn)}` : ''} · ${esc(c.unidade || '')}</div>
         ${c.motivo ? `<div class="b" style="color:var(--navy)">💡 ${esc(c.motivo)}</div>` : ''}
         ${c.obs ? `<div class="b muted" style="font-size:12px">${esc(String(c.obs).slice(0, 260))}</div>` : ''}
         <div style="display:flex;gap:14px;margin-top:4px"><button class="link" data-add="${g}|${esc(c.codigo)}" style="font-size:13px">${vinc ? '✓ é este' : '＋ lista'}</button><button class="link" data-copia="${esc(c.codigo)}" style="font-size:13px">copiar nº</button></div></div></div>`;
