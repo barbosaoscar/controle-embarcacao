@@ -33,7 +33,7 @@ export async function telaListas() {
   const { data: ccsI } = await C.sb.from('itens_seguranca').select('item,emissao').eq('origem', 'embarcacao').ilike('item', '%Controle%Sanit%').not('emissao', 'is', null).order('emissao', { ascending: false }).limit(1);
   const ccs = ccsI?.[0]?.emissao || dms.ccs_data;
   const amanha = R.iso(R.addDias(R.hoje(), 1)), hoje = R.iso(R.hoje());
-  C.app.innerHTML = `<div class="wrap"><header class="hdr"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">Listas de tripulantes (DUV)</div><div class="t2">Crew Lists ANVISA e NORMAM, DMS e Declaração · Word e PDF</div></header>
+  C.app.innerHTML = `<div class="wrap"><header class="hdr ${S.papel === 'bordo' ? 'red' : ''}"><a class="link" style="color:#fff;padding:0" href="#tripulantes">‹ Tripulantes</a><div class="t1" style="margin-top:6px">Listas de tripulantes (DUV)</div><div class="t2">Crew Lists ANVISA e NORMAM, DMS e Declaração · Word e PDF</div></header>
   <div class="cap">CHEGADA / PARTIDA</div>
   <div class="card"><div class="form">
     <label>Porto de chegada / partida</label><input id="l-porto" value="${esc(def.porto)}">

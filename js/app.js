@@ -83,6 +83,10 @@ async function carregarBase() {
     S.feitoEm = Object.fromEntries((feitos.data || []).filter(f => f.feito_em).map(f => [f.rotina_id + '@' + f.data_ref, f.feito_em]));
     S.turmaDe = Object.fromEntries((feitos.data || []).filter(f => f.turma).map(f => [f.rotina_id + '@' + f.data_ref, f.turma]));
     S.dadosDe = Object.fromEntries((feitos.data || []).filter(f => f.dados).map(f => [f.rotina_id + '@' + f.data_ref, f.dados]));
+  } else if (S.papel === 'bordo') {   // só o que as listas da DUV precisam (escala e padrões dos portos)
+    const [cfg, emb] = await Promise.all([sb.from('config').select('*'), sb.from('embarques').select('*').order('inicio')]);
+    S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
+    S.ajustes = emb.data || [];
   }
 }
 // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas
@@ -154,7 +158,7 @@ async function rotear(manter = false) {
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') {
-    const tripul = ['tripulantes', 'tripform'].includes(rota);
+    const tripul = ['tripulantes', 'tripform', 'listas'].includes(rota);
     desenharNav(tripul ? 'tripulantes' : 'certificados');
     if (rota === 'tripulante') return telaTripulante(arg);
     if (rota === 'planilha') return telaPlanilha();
@@ -163,6 +167,7 @@ async function rotear(manter = false) {
     if (rota === 'capa') return CP.telaCapa(arg);
     if (rota === 'tripulantes') return telaTripulantes();
     if (rota === 'tripform') return telaTripForm(arg);
+    if (rota === 'listas') return LS.telaListas();
     return telaBordo();
   }
   const r = rota || 'inicio';
@@ -1252,7 +1257,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '87 · 10/12';
+const VERSAO_APP = '88 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
