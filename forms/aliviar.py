@@ -174,5 +174,27 @@ def backup():
     print(f'backup: {feitos} copiados agora · {ja} já tinham cópia · falhas: {falhas}')
 
 
+def apagar_backup():
+    """Apaga a pasta backup-original/ (o Oscar guarda o backup no notebook)."""
+    linhas, ini = [], 0
+    while True:
+        r = requests.get(f'{URL}/rest/v1/cert_arquivos?select=caminho&order=id&offset={ini}&limit=1000', headers=H, timeout=60).json()
+        linhas += r; ini += 1000
+        if len(r) < 1000:
+            break
+    nomes = sorted({BACKUP + l['caminho'] for l in linhas if l['caminho']})
+    apagados = 0
+    for i in range(0, len(nomes), 100):
+        r = requests.delete(f'{URL}/storage/v1/object/certificados', headers={**H, 'Content-Type': 'application/json'},
+                            json={'prefixes': nomes[i:i + 100]}, timeout=120)
+        if r.ok:
+            apagados += len(r.json())
+        else:
+            print('falha num lote:', r.status_code)
+    print(f'backup apagado: {apagados} arquivo(s)')
+
+
 if __name__ == '__main__':
+    if 'apagar-backup' in sys.argv:
+        apagar_backup(); sys.exit()
     backup() if 'backup' in sys.argv else main()
