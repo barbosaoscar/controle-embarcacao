@@ -190,6 +190,7 @@ async function rotear(manter = false) {
   const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig };
   await (telas[r] || telaInicio)();
   if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
+  else { const ir = (location.hash.slice(1) || '').split('/')[2]; if (ir) document.getElementById('sec-' + ir)?.scrollIntoView(); }   // ex.: #tripulante/x/pes
 }
 window.addEventListener('hashchange', () => rotear());
 
@@ -859,7 +860,7 @@ async function telaTripulante(id) {
     const vencidas = ehOscar ? montar(naoPes.filter(vencLinha), avNaoPes.filter(vencAv), antigas) : [];
     return secoes.map(s => bloco(s)).join('')
       + (!secoes.length ? '<div class="vazio">Sem certificados registrados.</div>' : '')
-      + (pes.length + pesAv.length ? `<div class="cap">🪪 Documentos pessoais (${pes.length + pesAv.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}${pesAv.map(linhaOutro).join('')}</div>` : '')
+      + (pes.length + pesAv.length ? `<div class="cap" id="sec-pes">🪪 Documentos pessoais (${pes.length + pesAv.length})</div><div class="card" style="margin-top:0">${pes.map(x => item(x, true)).join('')}${pesAv.map(linhaOutro).join('')}</div>` : '')
       + (vencidas.length ? `<div class="cap venc">Vencidos ou desatualizados</div>${vencidas.map(s => bloco(s, true)).join('')}` : '');
   })()}
   ${antigas.length && t.id !== 'oscar-barbosa-dos-santos-neto' ? `<div class="cap">Versões anteriores (${antigas.length})</div><div class="card">${antigas.map(v => `<div class="item"><div class="tx"><div class="a" style="font-weight:500;font-size:13px">${esc(TC.tituloPadrao(v, t, S.cols.find(c => c.coluna === v.coluna)))}</div><div class="b">${v.validade ? 'validade ' + R.br(R.d(v.validade)) : v.emissao ? 'emitido ' + R.br(R.d(v.emissao)) : ''} · enviado ${R.br(new Date(v.criado_em))}</div></div><button class="link" data-pdf="${esc(v.caminho)}" style="font-size:18px;padding:0 6px">📄</button></div>`).join('')}</div>` : ''}
@@ -1122,7 +1123,7 @@ function telaMais() {
   ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('🛟', 'Segurança e Salvatagem', '#salvatagem'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais'), T('📰', 'Notícias offshore', '#noticias'), T('📑', 'Contrato', '#contrato')])}
   ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque', '#encerrar'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
-  ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados', '#tripulante/oscar-barbosa-dos-santos-neto'), T('⚓', 'CIR · Embarques e Anexo 1-S', '#cir'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais')])}
+  ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados', '#tripulante/oscar-barbosa-dos-santos-neto'), T('⚓', 'CIR · Embarques e Anexo 1-S', '#cir'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais', '#tripulante/oscar-barbosa-dos-santos-neto/pes')])}
   <div class="muted" style="text-align:center;padding:14px">Versão do app: ${VERSAO_APP}</div>
   <div style="height:16px"></div></div>`;
   $app.querySelectorAll('[data-soon]').forEach(a => { if (a.dataset.soon) a.onclick = () => toast(a.dataset.soon + ': chega nas próximas versões'); });
@@ -1308,7 +1309,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '97 · 11/12';
+const VERSAO_APP = '98 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
