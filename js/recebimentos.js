@@ -95,10 +95,14 @@ export function lerRequisicoes(XLSX, buf) {
     const cS = col(/solicita[çc][ãa]o/), cC = col(/numero\s*fluig/), cI = col(/^itens?/), cQ = col(/quantidade/), cD = col(/data de envio/), cP = col(/solicitante/), cO = col(/origem/), cR = col(/condi[çc][ãa]o/), cDR = col(/data de recebimento/);
     const L = c => c >= 0 ? XLSX.utils.encode_col(c) : null;
     colunas[nome] = { cond: L(cR), data: L(cDR), sol: L(cS), cod: L(cC), item: L(cI), qtd: L(cQ), envio: L(cD), solicitante: L(cP), origem: L(cO), cab: rg.s.r + ih + 1 };
-    let sol = null;
+    // nº da solicitação: o da própria linha ou o do topo da célula mesclada (itens do mesmo pedido ficam "juntos")
+    const topoMescla = {};
+    for (const m of ws['!merges'] || []) if (m.s.c === cS && m.e.c === cS) for (let rr = m.s.r + 1; rr <= m.e.r; rr++) topoMescla[rr] = m.s.r;
+    const solDe = i => { const v = rows[i]?.[cS]; return v != null && String(v).trim() ? String(v).replace(/\u00a0/g, ' ').trim() : null; };
     rows.forEach((r, i) => {
       if (i <= ih) return;
-      if (cS >= 0 && r[cS] != null && String(r[cS]).trim()) sol = String(r[cS]).replace(/ /g, ' ').trim();
+      const abs = rg.s.r + i, topo = topoMescla[abs];
+      const sol = cS < 0 ? null : solDe(i) || (topo != null ? solDe(topo - rg.s.r) : null);
       const cod = codigoFluig(r[cC]); if (!cod || !/^\d\d\.\d{6}$/.test(cod)) return;
       out.push({ aba: nome, linha: rg.s.r + i + 1, solicitacao: sol, codigo: cod, item: r[cI] != null ? String(r[cI]).trim() : null, quantidade: r[cQ] != null ? String(r[cQ]).trim() : null, data_envio: dataDe(r[cD]), solicitante: r[cP] != null ? String(r[cP]).trim() : null, origem: r[cO] != null ? String(r[cO]).trim() : null, condicao: cR >= 0 && r[cR] != null && String(r[cR]).trim() ? String(r[cR]).trim() : null, data_receb: cDR >= 0 ? dataDe(r[cDR]) : null });
     });
@@ -159,6 +163,9 @@ function porCelula(xml, ref, montar) {
   }
   return xml.replace(m[0], row);
 }
+const UNID = { UN: 'unid', M: 'm', KG: 'kg', PAR: 'par', L: 'L', M2: 'm²', M3: 'm³', CX: 'cx', PAC: 'pct', CM: 'cm', T: 't', FT: 'ft', FT2: 'ft²', CJ: 'cj' };
+export const unidadeTexto = u => UNID[String(u || 'UN').toUpperCase()] || (/^M\d+$|^UN\d+$/.test(String(u)) ? 'unid' : String(u || 'unid'));
+export const quantidadeTexto = (q, u) => /^\s*\d+(?:[.,]\d+)?\s*$/.test(String(q ?? '')) ? `${String(q).trim().replace('.', ',')} ${unidadeTexto(u)}` : String(q ?? '');
 const serialDe = iso => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 864e5);
 
 // Desloca para baixo (k linhas) tudo da linha "de" em diante: linhas, células e referências (mesclagens, links, formatação condicional…).
@@ -172,18 +179,19 @@ function deslocar(xml, de, k) {
   });
   return fora(xml.slice(0, i)) + dentro + fora(xml.slice(j));
 }
-function linhaNova(n, l, cols, estilos) {
+function linhaNova(n, l, cols, estilos, pular = {}) {
   const cel = (col, conteudo) => col ? `<c r="${col}${n}"${estilos[col] ? ` s="${estilos[col]}"` : ''}${conteudo}</c>` : '';
   const txt = v => ` t="inlineStr"><is><t>${esc(v)}</t></is>`;
   const num = v => `><v>${v}</v>`;
   const qv = v => /^\d+(?:[.,]\d+)?$/.test(String(v ?? '').trim()) ? num(String(v).trim().replace(',', '.')) : txt(v);
   const partes = [
-    [cols.sol, l.solicitacao ? qv(l.solicitacao) : null], [cols.cod, l.codigo ? txt(l.codigo) : null], [cols.item, l.item ? txt(l.item) : null],
+    [cols.sol, l.solicitacao && !pular.sol ? qv(l.solicitacao) : null], [cols.cod, l.codigo ? txt(l.codigo) : null], [cols.item, l.item ? txt(l.item) : null],
     [cols.qtd, l.quantidade ? qv(l.quantidade) : null], [cols.envio, l.data_envio ? num(serialDe(l.data_envio)) : null],
-    [cols.solicitante, l.solicitante ? txt(l.solicitante) : null], [cols.origem, l.origem ? txt(l.origem) : null],
+    [cols.solicitante, l.solicitante && !pular.solicitante ? txt(l.solicitante) : null], [cols.origem, l.origem && !pular.origem ? txt(l.origem) : null],
     [cols.cond, l.condicao ? txt(l.condicao) : null], [cols.data, l.data_receb ? num(serialDe(l.data_receb)) : null],
-  ].filter(([c, v]) => c && v).sort((a, b) => colNum(a[0]) - colNum(b[0]));
-  return `<row r="${n}">${partes.map(([c, v]) => cel(c, v)).join('')}</row>`;
+  ].map(([c, v]) => [c, v || (c && estilos[c] && [cols.sol, cols.solicitante, cols.origem].includes(c) ? '/>' : null)])
+    .filter(([c, v]) => c && v).sort((a, b) => colNum(a[0]) - colNum(b[0]));
+  return `<row r="${n}">${partes.map(([c, v]) => v === '/>' ? `<c r="${c}${n}" s="${estilos[c]}"/>` : cel(c, v)).join('')}</row>`;
 }
 async function abrirZip(JSZip, buf) {
   const zip = await JSZip.loadAsync(buf);
@@ -227,10 +235,31 @@ export async function finalizarXlsx(JSZip, buf, { colunas, principal, ordem = []
       // estilo de cada coluna: o mais comum na coluna (para a data, o de célula com valor)
       const estilos = {};
       for (const k of ['sol', 'cod', 'item', 'qtd', 'envio', 'solicitante', 'origem', 'cond', 'data']) if (cols[k]) estilos[cols[k]] = estiloComum(xml, cols[k], k === 'envio' || k === 'data');
+      const chaveG = l => l.solicitacao ? 'S' + l.solicitacao : `D${l.data_envio}|${l.origem || ''}|${l.solicitante || ''}`;
       for (const a of [...grupos.keys()].sort((x, y) => y - x)) {
         const ls = grupos.get(a);
+        // mesmo pedido fica junto (ordem estável de data)
+        const ordemG = [...new Set(ls.map(chaveG))];
+        ls.sort((p, q) => ordemG.indexOf(chaveG(p)) - ordemG.indexOf(chaveG(q)));
         xml = deslocar(xml, a + 1, ls.length);
-        const novo = ls.map((l, i) => linhaNova(a + 1 + i, l, cols, estilos)).join('');
+        const mescl2 = [];
+        let i0 = 0;
+        const novoP = [];
+        while (i0 < ls.length) {
+          let i1 = i0; while (i1 + 1 < ls.length && chaveG(ls[i1 + 1]) === chaveG(ls[i0])) i1++;
+          const g = ls.slice(i0, i1 + 1), r1 = a + 1 + i0, r2 = a + 1 + i1;
+          const igual = k => g.every(x => (x[k] || '') === (g[0][k] || ''));
+          const mF = g.length > 1 && igual('solicitante') && g[0].solicitante, mG = g.length > 1 && igual('origem') && g[0].origem;
+          g.forEach((l, j) => novoP.push(linhaNova(r1 + j, l, cols, estilos, j ? { sol: true, solicitante: !!mF, origem: !!mG } : {})));
+          if (g.length > 1) { if (cols.sol) mescl2.push(`${cols.sol}${r1}:${cols.sol}${r2}`); if (mF && cols.solicitante) mescl2.push(`${cols.solicitante}${r1}:${cols.solicitante}${r2}`); if (mG && cols.origem) mescl2.push(`${cols.origem}${r1}:${cols.origem}${r2}`); }
+          i0 = i1 + 1;
+        }
+        const novo = novoP.join('');
+        if (mescl2.length) {
+          const add = mescl2.map(r => `<mergeCell ref="${r}"/>`).join('');
+          if (/<mergeCells count="\d+">/.test(xml)) xml = xml.replace(/<mergeCells count="(\d+)">/, (m, n) => `<mergeCells count="${+n + mescl2.length}">${add}`);
+          else xml = xml.replace('</sheetData>', `</sheetData><mergeCells count="${mescl2.length}">${add}</mergeCells>`);
+        }
         const rx = new RegExp(`<row r="${a}"(?:[^>]*/>|[^>]*>[\\s\\S]*?</row>)`);
         const m = xml.match(rx);
         if (m) xml = xml.replace(m[0], m[0] + novo);
@@ -401,7 +430,8 @@ function secaoPedidos(el, d, emb) {
         if (APP.includes(l.pedido.aba)) ligApp.set(l.pedido.id, { condicao: l.condicao, data_receb: i.data });
         else marcas.push({ aba: l.pedido.aba, linha: l.pedido.linha, condicao: l.condicao, data: i.data });
       }
-      const novas = d.apps.map(p => ({ ...p, ...(ligApp.get(p.id) || {}) }));
+      const fl = d.apps.length ? Object.fromEntries(((await sb.from('fluig_produtos').select('codigo,produto,unidade').in('codigo', [...new Set(d.apps.map(p => p.codigo))])).data || []).map(f => [f.codigo, f])) : {};
+      const novas = d.apps.map(p => ({ ...p, item: fl[p.codigo]?.produto || p.item, quantidade: quantidadeTexto(p.quantidade, fl[p.codigo]?.unidade), ...(ligApp.get(p.id) || {}) }));
       const JSZip = (await import(JSZIP)).default;
       const out = await finalizarXlsx(JSZip, new Uint8Array(await arq.arrayBuffer()), { colunas: req.colunas || {}, principal: req.principal, ordem, marcas, novas });
       const agora = new Date().toISOString();
