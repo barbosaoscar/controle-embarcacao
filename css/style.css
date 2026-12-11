@@ -299,3 +299,4 @@ button.ft.add{border:1.5px dashed #C8CED6;font-family:inherit;font-size:24px;fon
 .not-acao{margin-top:8px;padding:8px 10px;background:#FFF6E0;border-radius:8px;font-size:14px;line-height:1.4}
 .not-nota{margin-top:8px;font-size:13px;background:#EEF3F9;border-radius:8px;padding:6px 10px}
 .not-bts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.calic{font-size:11px;line-height:1;margin-top:1px}

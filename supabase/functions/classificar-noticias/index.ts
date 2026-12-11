@@ -25,7 +25,9 @@ Relevância:
 2 = vale avaliar/divulgar à tripulação (lição aprendida aplicável a OSV/convés/içamento/salvatagem, DDS);
 1 = informativo (indústria, eventos, outros tipos de navio);
 0 = não se aplica (credenciamento de escola, navios de passageiro/pesca/recreio, administrativo).
-Seja criterioso: só dê 3 quando houver algo concreto para fazer a bordo.`;
+REGRA FIXA: normativa nova ou alterada (NORMAM, portaria da DPC, resolução/emenda da IMO adotada — SOLAS, MARPOL, STCW, LSA, FSS, MLC —, circular obrigatória, exigência nova da ANVISA ou da Petrobras) ou equipamento que passa a ser obrigatório/muda de tipo (ex.: tipo de boia, colete, balsa, extintor, EPIRB) = relevância 3 SEMPRE, e em "acao" diga o que verificar/comprar e o prazo.
+Notícias de escola (formaturas, visitas, cerimônias, concursos) = 0.
+Seja criterioso: fora a regra fixa, só dê 3 quando houver algo concreto para fazer a bordo.`;
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return resp('ok');

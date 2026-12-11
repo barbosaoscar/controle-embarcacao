@@ -24,7 +24,10 @@ FONTES = [
     ('IMO', 'https://www.imo.org/en/mediacentre/meetingsummaries/', r'/mediacentre/meetingsummaries/pages/[^"#?]+\.aspx$', None),
     ('Nautical Institute', 'https://www.nautinst.org/resource-library/mars/mars-reports.html', r'/resources-page/[^"#?]+\.html$', None),
     ('Nautical Institute', 'https://www.nautinst.org/resource-library.html', r'/resources-page/[^"#?]+\.html$', r'IMO Update|Alert|MARS'),
+    ('Marinha do Brasil (CIAGA)', 'https://www.marinha.mil.br/ciaga/noticiasdociaga', r'/ciaga/node/\d+$', None),
+    ('Marinha do Brasil (CIABA)', 'https://www.marinha.mil.br/ciaba/node/199', r'/ciaba/node/\d+$', None),
 ]
+RSS = [('Jornal Pelicano', 'https://www.jornalpelicano.com.br/feed/')]
 DPC = 'https://www.marinha.mil.br/dpc/portarias-administrativas'
 MESES = {m: i + 1 for i, m in enumerate(['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'])}
 MESES.update({'fev': 2, 'abr': 4, 'mai': 5, 'ago': 8, 'set': 9, 'out': 10, 'dez': 12})
@@ -151,6 +154,30 @@ def coletar_dpc():
     return len(novos)
 
 
+def coletar_rss():
+    novos = 0
+    for fonte, feed in RSS:
+        try:
+            x = get(feed)
+        except Exception as e:
+            print(f'{fonte}: feed indisponível ({type(e).__name__})'); continue
+        itens = []
+        for it in re.findall(r'(?is)<item\b.*?</item>', x):
+            tag = lambda n: (re.search(rf'(?is)<{n}\b[^>]*>(.*?)</{n}>', it) or [None, ''])[1]
+            limpa = lambda v: html.unescape(re.sub(r'<!\[CDATA\[|\]\]>', '', v)).strip()
+            u, t = limpa(tag('link')), re.sub(r'\s+', ' ', limpa(tag('title')))
+            corpo = texto_de(limpa(tag('content:encoded')) or limpa(tag('description')))
+            pub = limpa(tag('pubDate'))
+            if u and t:
+                itens.append({'fonte': fonte, 'url': u, 'titulo': t[:300], 'publicado': data_de(pub), 'texto': corpo[:8000]})
+        primeira = conta_fonte(fonte) == 0
+        tem = ja_tem([i['url'] for i in itens])
+        novas = [i for i in itens if i['url'] not in tem][: (6 if primeira else 15)]
+        inserir(novas); novos += len(novas)
+        print(f'{fonte}: {len(novas)} nova(s)' + ''.join(f'\n   · {l["titulo"][:90]}' for l in novas))
+    return novos
+
+
 def classificar():
     for _ in range(8):
         r = requests.post(f'{URL}/functions/v1/classificar-noticias', headers={**H, 'Content-Type': 'application/json'}, json={}, timeout=180)
@@ -164,6 +191,6 @@ def classificar():
 
 
 if __name__ == '__main__':
-    n = coletar_links() + coletar_dpc()
+    n = coletar_links() + coletar_rss() + coletar_dpc()
     print(f'total de novas: {n}')
     classificar()

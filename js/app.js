@@ -367,14 +367,17 @@ async function calendarioSemana(occ) {
   // dia no calendário = dia em que foi realizada (quadradinho = dia programado; "alterar" = dia escolhido)
   (rf.data || []).filter(f => f.rotina_id !== 'turmaA-bram').forEach(f => { const r = R.ROTINAS.find(x => x.id === f.rotina_id); add(r?.tipo === 'periodica' ? f.data_ref : (f.feito_em || f.data_ref), { cat: catRotina(r), titulo: (r?.titulo || f.rotina_id) + (f.turma === 'A' ? ' · Turma A' : '') + (f.dados && 'agua' in f.dados ? (f.dados.agua ? ' · bote na água' : ' · bote não desceu') : ''), rf: f }); });
   (sv.data || []).forEach(x => add(x.data, { cat: x.categoria === 'Descarte de resíduos' ? 'residuo' : 'servico', titulo: x.titulo, sv: x.id }));
-  lembretes().filter(l => !l.feito).forEach(l => add(l.data, { cat: 'lembrete', titulo: l.texto, lb: l.id }));
+  // lembrete fica aparecendo (no dia de hoje) até dar baixa
+  const hjIso = R.iso(h);
+  lembretes().filter(l => !l.feito).forEach(l => add(l.data < hjIso ? hjIso : l.data, { cat: 'lembrete', titulo: l.texto + (l.data < hjIso ? ` (desde ${R.br(R.d(l.data), false)})` : ''), lb: l.id }));
   BD.embandeiramentosEntre(de, ate, S.cfg.dia_maritimo).forEach(b => add(b.iso, { cat: 'bandeira', titulo: `${b.tipoNome}: ${b.nome}`, sub: b.como + (b.confirmar ? ' · confirmar a data divulgada pela DPC' : '') }));
   const atras = iso => occ.some(o => !o.feito && R.iso(o.data) === iso && o.data < h);
   S.calDia = S.calDia && S.calDia >= de && S.calDia <= ate ? S.calDia : (isos.includes(R.iso(h)) ? R.iso(h) : de);
   const sel = S.calDia, lista = feitos[sel] || [], sd = sit[sel];
   const botao = (dt, iso) => { const c = sit[iso] || {}, cats = [...new Set((feitos[iso] || []).map(x => x.cat))];
     return `<button data-cal="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === R.iso(h) ? 'hj' : ''}" style="background:${c.bg || '#fff'};color:${c.fg || 'inherit'}">${mes ? '' : `<div class="w">${R.SEMANA[dt.getDay()][0].toUpperCase()}</div>`}${c.ic || ''}<div class="n">${mes ? dt.getDate() : String(dt.getDate()).padStart(2, '0')}</div>
-      <div class="p">${cats.map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; };
+      ${cats.includes('bandeira') || cats.includes('lembrete') ? `<div class="calic">${cats.includes('bandeira') ? '🚩' : ''}${cats.includes('lembrete') ? '🔔' : ''}</div>` : ''}
+      <div class="p">${cats.filter(k => k !== 'bandeira' && k !== 'lembrete').map(k => `<i style="background:${CAT_FEITO[k].cor}"></i>`).join('')}${atras(iso) ? '<i style="background:var(--red2);outline:1px solid #fff"></i>' : ''}</div></button>`; };
   const grade = mes
     ? `<div class="mesg calmes">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<div class="h">${x}</div>`).join('')}${'<div></div>'.repeat(dias[0].getDay())}${dias.map((dt, i) => botao(dt, isos[i])).join('')}</div>`
     : `<div class="week calsem">${dias.map((dt, i) => botao(dt, isos[i])).join('')}</div>`;
@@ -382,9 +385,9 @@ async function calendarioSemana(occ) {
     ${grade}
     <div style="text-align:right;margin:2px 0 4px"><button class="link" id="cs-modo" style="font-size:12px">${mes ? '‹ Ver semana' : 'Ver mês ›'}</button></div>
     <div class="calsem-dia"><div class="muted" style="margin-bottom:4px"><b>${R.SEMANA[R.d(sel).getDay()]} ${R.br(R.d(sel), false)}</b>${sd?.nome ? ' · ' + esc(sd.nome) : ''}</div>
-      ${lista.length ? lista.map((x, i) => `<div class="calsem-it"><i style="background:${CAT_FEITO[x.cat].cor}"></i><span style="flex:1">${esc(x.titulo)}${x.sub ? `<br><span class="muted" style="font-size:12px">${esc(x.sub)}</span>` : ''}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : x.lb ? `<button class="link" data-lbok="${esc(x.lb)}" style="font-size:12px">concluir</button>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}
+      ${lista.length ? lista.map((x, i) => `<div class="calsem-it">${x.cat === 'bandeira' ? '<span>🚩</span>' : x.cat === 'lembrete' ? '<span>🔔</span>' : `<i style="background:${CAT_FEITO[x.cat].cor}"></i>`}<span style="flex:1">${esc(x.titulo)}${x.sub ? `<br><span class="muted" style="font-size:12px">${esc(x.sub)}</span>` : ''}</span>${x.rf ? `<button class="link" data-desm="${i}" style="font-size:12px">desmarcar</button>` : x.sv ? `<a class="link" href="#servico/${x.sv}" style="font-size:12px">abrir</a>` : x.lb ? `<button class="link" data-lbok="${esc(x.lb)}" style="font-size:12px">concluir</button>` : ''}</div>`).join('') : '<div class="muted">Nada registrado como feito neste dia.</div>'}
       <div style="text-align:right;margin-top:4px"><button class="link" id="cs-lemb" style="font-size:12px">＋ Lembrete neste dia</button></div></div>
-    <div class="calsem-leg">${Object.values(CAT_FEITO).map(c => `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
+    <div class="calsem-leg">${Object.entries(CAT_FEITO).map(([k, c]) => k === 'bandeira' || k === 'lembrete' ? `<span>${c.nome}</span>` : `<span><i style="background:${c.cor}"></i>${c.nome}</span>`).join('')}<span><i style="background:var(--red2)"></i>Atrasada</span></div>
     <div class="legenda-sit">${SV.legendaSituacoes().map(c => `<span><i style="background:${c.bg}">${c.ic}</i>${c.nome}</span>`).join('')}</div>`;
   el.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { S.calDia = b.dataset.cal; calendarioSemana(occ); });
   el.querySelector('#cs-lemb').onclick = async () => {
@@ -1289,7 +1292,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '89 · 11/12';
+const VERSAO_APP = '90 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
