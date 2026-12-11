@@ -48,14 +48,14 @@ Deno.serve(async (req) => {
     const id = jsonDe(await ia(chave, foto ? forte : leve, blocos, 800));
 
     // 2. buscar no catálogo (banco, sem IA)
-    const cand = new Map<string, any>();
+    const cand = new Map<string, any>(); let errBusca = '';
     const buscas = [...(id.termos || []), id.pn, texto].filter((x: string) => x && String(x).trim().length > 1).slice(0, 10);
     for (const q of buscas) {
-      const { data } = await sb.rpc('buscar_fluig', { q: String(q), lim: 12 });
+      const { data, error: eb } = await sb.rpc('buscar_fluig', { q: String(q), lim: 12 }); if (eb) errBusca = eb.message;
       for (const c of data || []) { const v = cand.get(c.codigo); if (!v || v.nota < c.nota) cand.set(c.codigo, c); }
     }
     let lista = [...cand.values()].sort((a, b) => b.nota - a.nota).slice(0, 40);
-    if (!lista.length) return resp({ identificacao: id, itens: [] });
+    if (!lista.length) return resp(errBusca ? { erro: 'busca na lista: ' + errBusca } : { identificacao: id, itens: [] });
 
     // 3. ordenar do mais ao menos provável
     const txt = lista.map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.bloqueado ? ' | BLOQUEADO' : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 160) : ''}`).join('\n');
