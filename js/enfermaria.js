@@ -59,40 +59,6 @@ export async function lerInventarioPdf(doc) {
   return { dataRel, linhas };
 }
 
-// ---------- leitura da planilha de requisições (todas as abas com "Numero Fluig") ----------
-export function lerRequisicoes(XLSX, buf) {
-  const wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
-  const out = [];
-  const dataDe = v => {
-    if (v instanceof Date && !isNaN(v)) { const t = new Date(v.getTime() + 12 * 3600e3); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`; }
-    if (typeof v === 'number' && v > 30000 && v < 80000) { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : null; }
-    const m = String(v ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    return null;
-  };
-  for (const nome of wb.SheetNames) {
-    const ws = wb.Sheets[nome];
-    let ult = 0;
-    if (ws['!data']) { const dados = ws['!data']; ult = dados.length; while (ult > 0 && !(dados[ult - 1] || []).some(c => c && c.v != null && c.v !== '')) ult--; }
-    else if (Array.isArray(ws[0])) { for (const k of Object.keys(ws)) if (/^\d+$/.test(k) && (ws[k] || []).some(c => c && c.v != null && c.v !== '')) ult = Math.max(ult, +k + 1); }
-    else for (const k of Object.keys(ws)) { if (k[0] === '!' || ws[k]?.v == null || ws[k].v === '') continue; const r = XLSX.utils.decode_cell(k).r + 1; if (r > ult) ult = r; }
-    if (!ult) continue;
-    const rg = XLSX.utils.decode_range(ws['!ref'] || 'A1'); rg.e.r = ult - 1; rg.e.c = Math.min(rg.e.c, 15); ws['!ref'] = XLSX.utils.encode_range(rg);
-    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: false });
-    const ih = rows.findIndex(r => r.some(c => /numero\s*fluig/i.test(String(c || ''))));
-    if (ih < 0) continue;
-    const h = rows[ih].map(c => String(c || '').toLowerCase());
-    const col = rx => h.findIndex(c => rx.test(c));
-    const cS = col(/solicita[çc][ãa]o/), cC = col(/numero\s*fluig/), cI = col(/^itens?/), cQ = col(/quantidade/), cD = col(/data de envio/), cP = col(/solicitante/), cO = col(/origem/);
-    let sol = null;
-    for (const r of rows.slice(ih + 1)) {
-      if (cS >= 0 && r[cS] != null && String(r[cS]).trim()) sol = String(r[cS]).replace(/ /g, ' ').trim();
-      const cod = codigoFluig(r[cC]); if (!cod || !/^\d\d\.\d{6}$/.test(cod)) continue;
-      out.push({ aba: nome, solicitacao: sol, codigo: cod, item: r[cI] != null ? String(r[cI]).trim() : null, quantidade: r[cQ] != null ? String(r[cQ]).trim() : null, data_envio: dataDe(r[cD]), solicitante: r[cP] != null ? String(r[cP]).trim() : null, origem: r[cO] != null ? String(r[cO]).trim() : null });
-    }
-  }
-  return out;
-}
-
 // ---------- regras ----------
 export function caixaPeloNome(nome) {
   const m = String(nome || '').toUpperCase().match(/(\d+)\s*(COMPRIMIDOS|CPDS|CAPSULAS|CÁPSULAS|DRAGEAS|DRÁGEAS|PASTILHAS|ENVELOPES|SACHES|SACHÊS|UNIDADES|AMPOLAS|TIRAS)/);
@@ -117,7 +83,7 @@ export function chegou(p, lotes, caixa) {
 }
 
 // linhas: inventário; nomes: {codigo:{produto,bloqueado}}; caixas: {codigo:n}; pedidos: req_pedidos recentes; desemb: Date
-export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], desemb, hoje }) {
+export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], recebidos = [], equiv = {}, desemb, hoje }) {
   const limite = isoD(fimDoMes(desemb.getFullYear(), desemb.getMonth() + 3));
   const g = new Map();
   for (const l of linhas) {
@@ -134,12 +100,19 @@ export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], desemb
     const fl = nomes[it.codigo] || {};
     const caixa = caixas[it.codigo] || caixaPeloNome(fl.produto);
     const falta = Math.max(0, it.prot - efetivo);
-    const ped = pedidos.filter(p => p.codigo === it.codigo).sort((a, b) => (b.data_envio || '').localeCompare(a.data_envio || ''))
-      .map(p => ({ ...p, dias: p.data_envio ? Math.round((new Date(hojeIso) - new Date(p.data_envio)) / 864e5) : null, ...chegou(p, it.lotes, caixa) }));
+    // códigos do mesmo remédio: o do inventário + os que o Oscar confirmou como equivalentes
+    const cods = new Set([it.codigo, ...Object.entries(equiv).filter(([, k]) => k === it.chave).map(([c]) => c)]);
+    const ped = pedidos.filter(p => cods.has(p.codigo)).sort((a, b) => (b.data_envio || '').localeCompare(a.data_envio || ''))
+      .map(p => {
+        const dias = p.data_envio ? Math.round((new Date(hojeIso) - new Date(p.data_envio)) / 864e5) : null;
+        const rec = p.data_envio && recebidos.filter(r => r.codigo === p.codigo && r.data >= p.data_envio).sort((a, b) => a.data.localeCompare(b.data))[0];
+        if (rec) return { ...p, dias, chegou: true, fonte: 'dtm', prova: `DTM ${rec.numero || '?'} de ${rec.data.split('-').reverse().join('/')} · ${String(rec.quant ?? '').replace('.', ',')} ${rec.unid || ''}`.trim() };
+        return { ...p, dias, ...(p.codigo === it.codigo ? chegou(p, it.lotes, caixa) : { chegou: false, esperado: null }) };
+      });
     let tipo = null, motivo = '';
     if (efetivo < it.min) { tipo = 'obrig'; motivo = it.total < it.min ? 'abaixo do mínimo' : 'vence e fica abaixo do mínimo'; }
     else if (efetivo < it.prot) { tipo = 'opc'; motivo = 'entre o mínimo e a prot'; }
-    return { ...it, efetivo, falta, caixa, caixas: falta ? Math.ceil(falta / caixa) : 0, tipo, motivo, fluigNome: fl.produto || null, bloqueado: !!fl.bloqueado, pedidos: ped };
+    return { ...it, efetivo, falta, caixa, caixas: falta ? Math.ceil(falta / caixa) : 0, tipo, motivo, fluigNome: fl.produto || null, pedidos: ped, codigos: [...cods] };
   });
   const vencendo = itens.filter(i => i.vence > 0);
   return {
@@ -150,6 +123,23 @@ export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], desemb
   };
 }
 
+// ---------- códigos equivalentes (mesmo remédio com outro código Fluig) ----------
+const GENERICAS = new Set(['COMPRIMIDOS', 'COMPRIMIDO', 'CPDS', 'CAIXA', 'FRASCO', 'CAPSULAS', 'ENVELOPES', 'PASTILHAS', 'CREME', 'POMADA', 'XAROPE', 'SABOR', 'LARANJA', 'TOPICO', 'EMBALAGEM', 'UNIDADES', 'SODICO', 'SODICA', 'CLORIDRATO', 'SULFATO', 'ACETATO', 'CITRATO', 'POTASSIO', 'POTASSICA', 'MONOIDRATADA', 'QUIMICA', 'GENERICO', 'DRAGEAS', 'SUBLINGUAIS', 'GOTAS', 'SOLUCAO', 'TAMANHO', 'DESCARTAVEL']);
+export const palavras = t => new Set(String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Z]+/).filter(w => w.length >= 5 && !GENERICAS.has(w)));
+// candidatos: {codigo, nome}; itens: do calcular (com produto e fluigNome). Devolve [{codigo, nome, item, nota}]
+export function sugerirEquivalentes(candidatos, itens) {
+  const base = itens.map(i => ({ i, w: new Set([...palavras(i.produto), ...palavras(i.fluigNome)]) }));
+  const out = [];
+  for (const c of candidatos) {
+    if (!/\d\s*(MG|ML|MCG|UI|G\/|%)/i.test(String(c.nome || ''))) continue;   // só o que tem cara de remédio (dose)
+    const w = palavras(c.nome); if (!w.size) continue;
+    let melhor = null;
+    for (const b of base) { const com = [...w].filter(x => b.w.has(x)).length; const nota = com / w.size; if (com && (!melhor || nota > melhor.nota)) melhor = { item: b.i, nota, com }; }
+    if (melhor && melhor.nota >= 0.5 && (melhor.com >= 2 || w.size === 1)) out.push({ ...c, item: melhor.item, nota: melhor.nota });
+  }
+  return out.sort((a, b) => b.nota - a.nota);
+}
+
 // ---------- tela ----------
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mesAno = iso => { const [a, m] = iso.split('-'); return `${MESES[+m - 1]}/${a}`; };
@@ -158,22 +148,34 @@ const curto = s => String(s || '').replace(/\s+-\s*cpds.*$/i, '').slice(0, 70);
 
 async function carregar() {
   const { sb, R } = C;
-  const [{ data: inv }, { data: cfgs }] = await Promise.all([
+  const [{ data: inv }, { data: cfgs }, { data: dtms }] = await Promise.all([
     sb.from('enf_inventario').select('*').order('id').limit(2000),
-    sb.from('config').select('chave,valor').in('chave', ['enf_inv_import', 'enf_req_import', 'enf_caixas']),
+    sb.from('config').select('chave,valor').in('chave', ['enf_inv_import', 'enf_req_import', 'enf_caixas', 'enf_equiv', 'enf_equiv_nao']),
+    sb.from('dtm').select('id,numero,data').order('data', { ascending: false }).limit(30),
   ]);
   const cfg = Object.fromEntries((cfgs || []).map(c => [c.chave, c.valor]));
+  const equiv = cfg.enf_equiv || {}, nao = new Set(cfg.enf_equiv_nao || []);
   const linhas = inv || [];
   const codigos = [...new Set(linhas.map(l => l.codigo).filter(Boolean))];
-  const tres = R.iso(R.addMeses(R.hoje(), -3));
-  const [{ data: fl }, { data: ped }] = codigos.length ? await Promise.all([
-    sb.from('fluig_produtos').select('codigo,produto,bloqueado').in('codigo', codigos),
-    sb.from('req_pedidos').select('codigo,solicitacao,quantidade,data_envio,item').in('codigo', codigos).gte('data_envio', tres),
-  ]) : [{ data: [] }, { data: [] }];
+  const todos = [...new Set([...codigos, ...Object.keys(equiv)])];
+  const tres = R.iso(R.addMeses(R.hoje(), -3)), seis = R.iso(R.addMeses(R.hoje(), -6));
+  const dtmRec = (dtms || []).filter(x => x.data >= seis), porDtm = Object.fromEntries(dtmRec.map(x => [x.id, x]));
+  const [{ data: fl }, { data: ped }, { data: dit }, { data: ped6 }] = await Promise.all([
+    codigos.length ? sb.from('fluig_produtos').select('codigo,produto').in('codigo', codigos) : { data: [] },
+    todos.length ? sb.from('req_pedidos').select('codigo,solicitacao,quantidade,data_envio,item').in('codigo', todos).gte('data_envio', tres) : { data: [] },
+    dtmRec.length ? sb.from('dtm_itens').select('dtm_id,codigo,descricao,quant,unid').in('dtm_id', dtmRec.map(x => x.id)).eq('removido', false) : { data: [] },
+    sb.from('req_pedidos').select('codigo,item').gte('data_envio', seis).limit(3000),
+  ]);
+  const recebidos = (dit || []).map(i => ({ ...i, data: porDtm[i.dtm_id]?.data, numero: porDtm[i.dtm_id]?.numero }));
   const atual = C.ocorrencias?.().atual;
   const desemb = atual ? new Date(atual.fim) : R.hoje();
-  const r = calcular(linhas, { nomes: Object.fromEntries((fl || []).map(f => [f.codigo, f])), caixas: cfg.enf_caixas || {}, pedidos: ped || [], desemb, hoje: R.hoje() });
-  return { ...r, cfg, linhas, desemb };
+  const r = calcular(linhas, { nomes: Object.fromEntries((fl || []).map(f => [f.codigo, f])), caixas: cfg.enf_caixas || {}, pedidos: ped || [], recebidos, equiv, desemb, hoje: R.hoje() });
+  // códigos pedidos/recebidos nos últimos 6 meses que não estão no inventário mas parecem ser um remédio dele
+  const cand = new Map();
+  [...(ped6 || []).map(p => ({ codigo: p.codigo, nome: p.item })), ...recebidos.map(x => ({ codigo: x.codigo, nome: x.descricao }))]
+    .forEach(c => { if (c.codigo && !codigos.includes(c.codigo) && !equiv[c.codigo] && !nao.has(c.codigo) && !cand.has(c.codigo)) cand.set(c.codigo, c); });
+  const sugestoes = sugerirEquivalentes([...cand.values()], r.itens);
+  return { ...r, cfg, linhas, desemb, atual, sugestoes, ultimaDtm: (dtms || [])[0] || null };
 }
 
 export async function telaEnfermaria() {
@@ -196,6 +198,40 @@ export async function telaEnfermaria() {
   arquivos(corpo, d);
 }
 
+function statusArquivos(d) {
+  const { esc } = C;
+  const emb = d.atual ? { ini: C.R.iso(d.atual.inicio), fim: C.R.iso(d.atual.fim) } : null;
+  const no = iso => { if (!iso || !emb) return false; const x = new Date(emb.ini + 'T12:00:00'); x.setDate(x.getDate() - 3); return iso.slice(0, 10) >= x.toISOString().slice(0, 10) && iso.slice(0, 10) <= emb.fim; };
+  const inv = d.cfg.enf_inv_import, req = d.cfg.enf_req_import, dtm = d.ultimaDtm;
+  const lin = (rot, txt, ok) => `<div class="item"><span style="font-size:18px">${ok ? '✅' : '⚠️'}</span><div class="tx"><div class="a" style="font-size:14px">${rot}</div><div class="b">${txt}</div></div></div>`;
+  return `<div class="cap">ARQUIVOS</div><div class="card">
+    ${lin('Inventário da enfermaria', inv ? `relatório de ${brD(inv.data_rel)}${no(inv.data_rel) ? ' · neste embarque' : ' · de outro embarque — atualize'}` : 'não enviado', inv && no(inv.data_rel))}
+    ${lin('Planilha de pedidos', req ? `enviada ${new Date(req.em).toLocaleDateString('pt-BR')}${no(req.em) ? ' · neste embarque' : ' · de outro embarque — atualize em Recebimentos'}` : 'não enviada — envie em Recebimentos', req && no(req.em))}
+    ${lin('DTM (materiais recebidos)', dtm ? `última: nº ${esc(dtm.numero || '?')} de ${brD(dtm.data)}${no(dtm.data) ? ' · neste embarque' : ' · de outro embarque — envie a deste em Recebimentos'}` : 'nenhuma enviada — envie em Recebimentos', dtm && no(dtm.data))}
+    <a class="item" href="#recebimentos" style="text-decoration:none;color:inherit"><span style="font-size:18px">📦</span><div class="tx"><div class="a" style="font-size:14px;color:var(--red2)">Abrir Recebimentos do embarque ›</div></div></a></div>`;
+}
+
+function sugestoesHtml(d) {
+  const { esc } = C;
+  if (!d.sugestoes.length) return '';
+  return `<div class="cap">MESMO REMÉDIO COM OUTRO CÓDIGO?</div><div class="card">${d.sugestoes.map(x => `<div class="item" style="align-items:flex-start"><div class="tx" style="min-width:0">
+      <div class="a" style="font-size:14px">${esc(x.codigo)} · ${esc(String(x.nome || '').slice(0, 80))}</div>
+      <div class="b">é o <b>${esc(x.item.ident)}</b> · ${esc(curto(x.item.produto))} (${esc(x.item.codigo)})?</div>
+      <div style="display:flex;gap:16px;margin-top:4px"><button class="link" data-eq="${esc(x.codigo)}" data-ch="${esc(x.item.chave)}">Sim, é o mesmo</button><button class="link" data-neq="${esc(x.codigo)}" style="color:var(--mut)">Não</button></div></div></div>`).join('')}
+    <div class="muted" style="font-size:12px;padding:0 16px 10px">Confirmando, os pedidos e recebimentos desse código contam para o item. O pedido continua saindo com o código do inventário.</div></div>`;
+}
+function ligarSugestoes(corpo, d) {
+  const { sb, toast } = C;
+  corpo.querySelectorAll('[data-eq]').forEach(b => b.onclick = async () => {
+    const r = await sb.from('config').upsert({ chave: 'enf_equiv', valor: { ...(d.cfg.enf_equiv || {}), [b.dataset.eq]: b.dataset.ch } }); if (r.error) return toast(r.error.message);
+    toast('Ligado'); telaEnfermaria();
+  });
+  corpo.querySelectorAll('[data-neq]').forEach(b => b.onclick = async () => {
+    const r = await sb.from('config').upsert({ chave: 'enf_equiv_nao', valor: [...new Set([...(d.cfg.enf_equiv_nao || []), b.dataset.neq])] }); if (r.error) return toast(r.error.message);
+    telaEnfermaria();
+  });
+}
+
 function resumo(corpo, d) {
   const { esc } = C;
   const recentes = d.itens.filter(i => i.tipo && i.pedidos.length).length, aCaminho = d.itens.filter(i => i.tipo && i.pedidos.some(p => p.chegou === false)).length;
@@ -208,7 +244,9 @@ function resumo(corpo, d) {
     </div>
     ${recentes ? `<div class="card" style="margin-top:10px"><div class="item"><span style="font-size:20px">🔁</span><div class="tx"><div class="a">${recentes} item(ns) a pedir já pedido(s) nos últimos 3 meses</div><div class="b">${aCaminho ? `${aCaminho} parece(m) ainda não ter chegado · ` : ''}detalhes na aba Pedido</div></div></div></div>` : ''}
     ${d.abaixoMin.length ? `<div class="cap">ABAIXO DO MÍNIMO</div><div class="card">${d.abaixoMin.map(i => `<div class="item"><div class="tx"><div class="a">${esc(i.ident)} · ${esc(curto(i.produto))}</div><div class="b">tem ${i.total} · mínimo ${i.min} · prot ${i.prot}</div></div></div>`).join('')}</div>` : ''}
-    ${d.lotesVencendo.length ? `<div class="cap">VENCEM ATÉ ${mesAno(d.limite).toUpperCase()}</div><div class="card">${d.lotesVencendo.map(l => `<div class="item"><div class="tx"><div class="a">${esc(l.ident)} · ${esc(curto(l.produto))}</div><div class="b">${l.qtd} un · vence ${brD(l.venc)}${l.lote ? ' · lote ' + esc(l.lote) : ''}</div></div></div>`).join('')}</div>` : ''}`;
+    ${d.lotesVencendo.length ? `<div class="cap">VENCEM ATÉ ${mesAno(d.limite).toUpperCase()}</div><div class="card">${d.lotesVencendo.map(l => `<div class="item"><div class="tx"><div class="a">${esc(l.ident)} · ${esc(curto(l.produto))}</div><div class="b">${l.qtd} un · vence ${brD(l.venc)}${l.lote ? ' · lote ' + esc(l.lote) : ''}</div></div></div>`).join('')}</div>` : ''}
+    ${sugestoesHtml(d)}${statusArquivos(d)}`;
+  ligarSugestoes(corpo, d);
 }
 
 function pedido(corpo, d) {
@@ -220,7 +258,7 @@ function pedido(corpo, d) {
       <div class="tx" style="min-width:0"><div class="a">${esc(i.ident)} · ${esc(curto(i.produto))}</div>
         <div class="b">tem ${i.total}${i.vence ? ` (vencem ${i.vence})` : ''} · mín ${i.min} · prot ${i.prot} → faltam <b>${i.falta}</b></div>
         <div class="b">Fluig <b>${esc(i.codigo)}</b> · cx c/ ${i.caixa} <button class="link" data-cx="${esc(i.codigo)}" style="font-size:12px;padding:0 4px">alterar</button></div>
-        ${i.pedidos.map(p => `<div class="b" style="color:${p.chegou ? 'var(--navy)' : 'var(--red2)'}">🔁 pedido há ${p.dias} dias (${brD(p.data_envio)}${p.quantidade ? ' · ' + esc(p.quantidade) : ''}${p.solicitacao ? ' · sol. ' + esc(p.solicitacao) : ''})<br>${p.chegou ? `✅ parece que já chegou: ${esc(p.prova)}` : p.chegou === false ? `⏳ não achei no inventário lote novo que bata com ${p.esperado} — pode estar a caminho` : ''}</div>`).join('')}
+        ${i.pedidos.map(p => `<div class="b" style="color:${p.chegou ? 'var(--navy)' : 'var(--red2)'}">🔁 pedido há ${p.dias} dias (${brD(p.data_envio)}${p.quantidade ? ' · ' + esc(p.quantidade) : ''}${p.solicitacao ? ' · sol. ' + esc(p.solicitacao) : ''}${p.codigo !== i.codigo ? ' · cód. ' + esc(p.codigo) : ''})<br>${p.fonte === 'dtm' ? `✅ chegou: ${esc(p.prova)}` : p.chegou ? `✅ parece que já chegou: ${esc(p.prova)}` : p.esperado ? `⏳ não está em nenhuma DTM e não achei lote novo que bata com ${p.esperado} — pode estar a caminho` : '⏳ não está em nenhuma DTM enviada — pode estar a caminho'}</div>`).join('')}
       </div>
       <div style="flex:none;text-align:center"><input type="number" inputmode="numeric" min="0" data-q="${esc(i.chave)}" value="${cx}" style="width:58px;text-align:center"><div class="muted" style="font-size:11px">caixas</div></div></div>`;
   };
@@ -276,12 +314,8 @@ function arquivos(corpo, d) {
       <div class="muted" style="margin-bottom:8px">${inv ? `Atual: relatório de ${brD(inv.data_rel)} · ${inv.linhas} linhas · enviado ${new Date(inv.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Nenhum enviado ainda.'}<br>Mande depois de conferir a enfermaria (vencidos do mês retirados e reposição guardada). Substitui o anterior.</div>
       <label class="btn" style="text-align:center;color:#fff">📄 Enviar relatório do inventário<input type="file" id="enf-pdf" accept="application/pdf,.pdf" style="display:none"></label>
       <div id="enf-log1" class="muted" style="margin-top:6px"></div></div></div>
-    <div class="cap">PLANILHA DE REQUISIÇÕES</div><div class="card"><div class="form" style="padding-bottom:12px">
-      <div class="muted" style="margin-bottom:8px">${req ? `Atual: ${esc(req.arquivo || '')} · ${req.linhas} pedidos · enviado ${new Date(req.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${req.fotos ? ` · +${req.fotos} por foto` : ''}` : 'Nenhuma enviada ainda.'}<br>Usada para avisar pedido repetido nos últimos 3 meses.</div>
-      <label class="btn" style="text-align:center;color:#fff">📊 Enviar planilha (.xlsx)<input type="file" id="enf-xlsx" accept=".xlsx,.xlsm,.xls" style="display:none"></label>
-      <label class="btn ghost" style="text-align:center;margin-top:8px">📷 Foto da planilha de pedidos<input type="file" id="enf-foto" accept="image/*" style="display:none"></label>
-      <div id="enf-log2" class="muted" style="margin-top:6px"></div><div id="enf-prev"></div></div></div>`;
-  const log1 = m => { document.getElementById('enf-log1').textContent = m; }, log2 = m => { document.getElementById('enf-log2').textContent = m; };
+    ${statusArquivos(d)}`;
+  const log1 = m => { document.getElementById('enf-log1').textContent = m; };
 
   document.getElementById('enf-pdf').onchange = async ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
@@ -300,56 +334,4 @@ function arquivos(corpo, d) {
     } catch (e) { log1('Erro: ' + (e.message || e)); }
   };
 
-  document.getElementById('enf-xlsx').onchange = async ev => {
-    const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
-    try {
-      log2('Lendo a planilha…');
-      const XLSX = await import(SHEETJS);
-      const linhas = lerRequisicoes(XLSX, new Uint8Array(await f.arrayBuffer()));
-      if (!linhas.length) return log2('Não achei a coluna "Numero Fluig".');
-      const datas = linhas.map(l => l.data_envio).filter(Boolean).sort();
-      if (!confirm(`${linhas.length} pedidos (${datas[0] ? brD(datas[0]) : '?'} a ${brD(datas[datas.length - 1]) || '?'}). Substituir a planilha anterior?`)) return log2('');
-      log2('Salvando…');
-      let r = await sb.from('req_pedidos').delete().neq('aba', 'foto'); if (r.error) throw r.error;
-      for (let i = 0; i < linhas.length; i += 500) { r = await sb.from('req_pedidos').insert(linhas.slice(i, i + 500)); if (r.error) throw r.error; log2(`Salvando… ${Math.min(i + 500, linhas.length)}/${linhas.length}`); }
-      // pedidos lidos por foto que já estão na planilha nova saem (evita contar duas vezes)
-      const { data: fotos } = await sb.from('req_pedidos').select('id,codigo,data_envio').eq('aba', 'foto');
-      const ja = new Set(linhas.map(l => l.codigo + '|' + l.data_envio));
-      const dup = (fotos || []).filter(p => ja.has(p.codigo + '|' + p.data_envio)).map(p => p.id);
-      if (dup.length) await sb.from('req_pedidos').delete().in('id', dup);
-      await sb.from('config').upsert({ chave: 'enf_req_import', valor: { em: new Date().toISOString(), arquivo: f.name, linhas: linhas.length, fotos: (fotos || []).length - dup.length } });
-      toast('Planilha de requisições atualizada'); telaEnfermaria();
-    } catch (e) { log2('Erro: ' + (e.message || e)); }
-  };
-
-  document.getElementById('enf-foto').onchange = async ev => {
-    const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
-    try {
-      log2('Enviando a foto…');
-      const bmp = await new Promise((ok, erro) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => erro(new Error('não consegui abrir a foto')); im.src = URL.createObjectURL(f); });
-      const k = Math.min(1, 2400 / Math.max(bmp.naturalWidth, bmp.naturalHeight));
-      const cv = document.createElement('canvas'); cv.width = Math.round(bmp.naturalWidth * k); cv.height = Math.round(bmp.naturalHeight * k);
-      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
-      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.88));
-      const cam = `${PASTA}/req-${Date.now().toString(36)}.jpg`;
-      const up = await sb.storage.from('certificados').upload(cam, blob, { contentType: 'image/jpeg' }); if (up.error) throw up.error;
-      log2('A IA está lendo a planilha… (uns 20–40 s)');
-      const { data, error } = await sb.functions.invoke('ler-requisicao', { body: { foto: cam } });
-      if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } throw new Error(m || error.message); }
-      const lidas = (data.linhas || []).map(l => ({ ...l, codigo: codigoFluig(l.codigo) })).filter(l => /^\d\d\.\d{6}$/.test(l.codigo || ''));
-      if (!lidas.length) return log2('Não consegui ler pedidos nesta foto.');
-      log2('');
-      const prev = document.getElementById('enf-prev');
-      prev.innerHTML = `<div class="cap" style="margin-left:0">CONFIRA O QUE A IA LEU (${lidas.length})</div>${lidas.map((l, i) => `<label class="item" style="align-items:flex-start"><input type="checkbox" data-li="${i}" checked style="margin-top:4px"><div class="tx"><div class="a">${esc(l.codigo)} · ${esc(l.item || '')}</div><div class="b">${esc(l.quantidade || '')} · ${brD(l.data) || 'sem data'}${l.solicitacao ? ' · sol. ' + esc(l.solicitacao) : ''}</div></div></label>`).join('')}
-        <button class="btn" id="enf-salvar-foto" style="margin-top:8px;width:100%">Adicionar aos pedidos</button>`;
-      document.getElementById('enf-salvar-foto').onclick = async () => {
-        const ok = [...prev.querySelectorAll('[data-li]')].filter(c => c.checked).map(c => lidas[+c.dataset.li]);
-        if (!ok.length) return toast('Nada marcado');
-        const r = await sb.from('req_pedidos').insert(ok.map(l => ({ aba: 'foto', solicitacao: l.solicitacao || null, codigo: l.codigo, item: l.item || null, quantidade: l.quantidade || null, data_envio: /^\d{4}-\d\d-\d\d$/.test(l.data || '') ? l.data : new Date().toISOString().slice(0, 10) })));
-        if (r.error) return toast(r.error.message);
-        await sb.from('config').upsert({ chave: 'enf_req_import', valor: { ...(req || { linhas: 0, arquivo: 'só fotos' }), em: req?.em || new Date().toISOString(), fotos: (req?.fotos || 0) + ok.length } });
-        toast(`${ok.length} pedido(s) adicionados`); telaEnfermaria();
-      };
-    } catch (e) { log2('Erro: ' + (e.message || e)); }
-  };
 }
