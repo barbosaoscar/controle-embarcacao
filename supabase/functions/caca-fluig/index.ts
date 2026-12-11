@@ -19,10 +19,11 @@ async function ia(chave: string, modelo: string, content: unknown, max = 1500) {
   return (j.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('');
 }
 
-const IDENT = `Você ajuda o Imediato de um navio offshore brasileiro a achar o código de compra (Fluig) de um material.
+const IDENT = `Você ajuda o Imediato de um navio offshore brasileiro a achar o código de compra (Fluig) de materiais.
 O catálogo da empresa usa nomes em MAIÚSCULAS, sem acento, no estilo "NICOPRESS COBRE 1/8\\"", "ABRACADEIRA ACO INOX ...", "BATERIA SELADA 12V 100AH", "FILTRO OLEO (FABRICANTE P/N XXXX)".
-Identifique o objeto (mesmo sem etiqueta: diga o nome técnico usado no mercado naval/industrial brasileiro e sinônimos) e responda SÓ com JSON:
-{"o_que_e":"descrição curta em português","nomes":["nome técnico","sinônimos"],"marca":"","pn":"part number/modelo se aparecer, senão vazio","medidas":"medidas/material/voltagem que dá para ver ou estimar","termos":["4 a 8 buscas no estilo do catálogo, da mais específica para a mais genérica, ex.: NICOPRESS COBRE 1/8, NICOPRESS, LUVA PRENSAR CABO ACO"]}`;
+Liste os OBJETOS presentes (até 6), do mais destacado ao menos. NÃO liste a superfície ou o fundo onde as coisas estão apoiadas (mesa, bancada, piso, parede, papel, mão), a não ser que seja o tema principal da foto.
+Para cada objeto diga o nome técnico usado no mercado naval/industrial brasileiro e sinônimos (mesmo sem etiqueta). Responda SÓ com JSON:
+{"itens":[{"o_que_e":"descrição curta em português","nomes":["nome técnico","sinônimos"],"marca":"","pn":"part number/modelo se aparecer, senão vazio","medidas":"medidas/material/voltagem visíveis ou estimadas (curto)","termos":["3 a 6 buscas no estilo do catálogo, da mais específica para a mais genérica, ex.: NICOPRESS COBRE 1/8, NICOPRESS, LUVA PRENSAR CABO ACO"]}]}`;
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return resp('ok');
@@ -35,7 +36,7 @@ Deno.serve(async (req) => {
     const { data: p } = await sb.from('perfis').select('papel').eq('user_id', user.id).maybeSingle();
     if (p?.papel !== 'admin') return resp({ erro: 'só o admin' }, 403);
     const { foto, texto } = await req.json();
-    const forte = Deno.env.get('MODELO_IA_CIR') || 'claude-sonnet-5-5', leve = Deno.env.get('MODELO_IA') || 'claude-haiku-5-5';
+    const leve = Deno.env.get('MODELO_IA') || 'claude-haiku-5-5';
 
     // 1. identificar
     const blocos: any[] = [];
@@ -45,24 +46,34 @@ Deno.serve(async (req) => {
       blocos.push({ type: 'image', source: { type: 'base64', media_type: arq.type?.startsWith('image/') ? arq.type : 'image/jpeg', data: b64(await arq.arrayBuffer()) } });
     }
     blocos.push({ type: 'text', text: IDENT + (texto ? `\n\nO que o Imediato escreveu: "${String(texto).slice(0, 300)}"` : '') });
-    const id = jsonDe(await ia(chave, foto ? forte : leve, blocos, 800));
+    const lido = jsonDe(await ia(chave, leve, blocos, 1500));
+    const objs = (lido.itens || [lido]).filter((o: any) => o && o.o_que_e).slice(0, 6);
 
-    // 2. buscar no catálogo (banco, sem IA)
-    const cand = new Map<string, any>(); let errBusca = '';
-    const buscas = [...(id.termos || []), id.pn, texto].filter((x: string) => x && String(x).trim().length > 1).slice(0, 10);
-    for (const q of buscas) {
-      const { data, error: eb } = await sb.rpc('buscar_fluig', { q: String(q), lim: 12 }); if (eb) errBusca = eb.message;
-      for (const c of data || []) { const v = cand.get(c.codigo); if (!v || v.nota < c.nota) cand.set(c.codigo, c); }
+    // 2. buscar no catálogo (banco, sem IA), separado por objeto
+    let errBusca = '';
+    const listas: any[][] = [];
+    for (const id of objs) {
+      const cand = new Map<string, any>();
+      const buscas = [...(id.termos || []).slice(0, 6), id.pn, objs.length === 1 ? texto : ''].filter((x: string) => x && String(x).trim().length > 1);
+      for (const q of buscas) {
+        const { data, error: eb } = await sb.rpc('buscar_fluig', { q: String(q), lim: objs.length > 2 ? 8 : 12 }); if (eb) errBusca = eb.message;
+        for (const c of data || []) { const v = cand.get(c.codigo); if (!v || v.nota < c.nota) cand.set(c.codigo, c); }
+      }
+      listas.push([...cand.values()].sort((a, b) => b.nota - a.nota).slice(0, objs.length > 2 ? 20 : 35));
     }
-    let lista = [...cand.values()].sort((a, b) => b.nota - a.nota).slice(0, 40);
-    if (!lista.length) return resp(errBusca ? { erro: 'busca na lista: ' + errBusca } : { identificacao: id, itens: [] });
+    if (!listas.some(l => l.length) && errBusca) return resp({ erro: 'busca na lista: ' + errBusca });
 
-    // 3. ordenar do mais ao menos provável
-    const txt = lista.map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.bloqueado ? ' | BLOQUEADO' : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 160) : ''}`).join('\n');
-    const ord = jsonDe(await ia(chave, leve, [{ type: 'text', text: `Item procurado: ${id.o_que_e} (${(id.nomes || []).join(', ')}) ${id.medidas || ''} ${id.marca || ''} ${id.pn || ''}\n\nCandidatos do catálogo:\n${txt}\n\nOrdene os candidatos do MAIS para o MENOS provável de ser o item procurado (só os que fazem sentido, até 15). Se a obs. de um bloqueado indicar o código substituto, diga no motivo. Responda SÓ com JSON: {"ordem":[{"n":numero_do_candidato,"motivo":"curto, em português"}]}` }], 1500));
-    const usados = new Set<number>();
-    const itens = (ord.ordem || []).filter((o: any) => lista[o.n - 1] && !usados.has(o.n) && usados.add(o.n)).map((o: any) => ({ ...lista[o.n - 1], motivo: o.motivo }));
-    lista.forEach((c, i) => { if (!usados.has(i + 1)) itens.push({ ...c, motivo: '', fraco: true }); });
-    return resp({ identificacao: id, itens });
+    // 3. ordenar do mais ao menos provável — uma chamada só para todos os objetos
+    const blocosTxt = objs.map((id: any, k: number) => listas[k].length ? `### OBJETO ${k + 1}: ${id.o_que_e} (${(id.nomes || []).join(', ')}) ${id.medidas || ''} ${id.marca || ''} ${id.pn || ''}\n` + listas[k].map((c, i) => `${i + 1}. [${c.codigo}] ${c.produto}${c.pn ? ' | PN ' + c.pn : ''}${c.bloqueado ? ' | BLOQUEADO' : ''}${c.obs ? ' | obs: ' + String(c.obs).slice(0, 140) : ''}`).join('\n') : '').filter(Boolean).join('\n\n');
+    let ord: any = { objetos: [] };
+    if (blocosTxt) ord = jsonDe(await ia(chave, leve, [{ type: 'text', text: `Para cada OBJETO abaixo há candidatos do catálogo. Ordene os candidatos de cada objeto do MAIS para o MENOS provável (só os que fazem sentido, até 12 por objeto). Se a obs. de um bloqueado indicar o código substituto, diga no motivo.\n\n${blocosTxt}\n\nResponda SÓ com JSON: {"objetos":[{"objeto":1,"ordem":[{"n":numero_do_candidato,"motivo":"curto, em português"}]}]}` }], 3000));
+    const grupos = objs.map((id: any, k: number) => {
+      const lista = listas[k], o = (ord.objetos || []).find((x: any) => x.objeto === k + 1) || { ordem: [] };
+      const usados = new Set<number>();
+      const itens = (o.ordem || []).filter((x: any) => lista[x.n - 1] && !usados.has(x.n) && usados.add(x.n)).map((x: any) => ({ ...lista[x.n - 1], motivo: x.motivo }));
+      lista.forEach((c, i) => { if (!usados.has(i + 1)) itens.push({ ...c, motivo: '', fraco: true }); });
+      return { identificacao: id, itens };
+    });
+    return resp({ grupos });
   } catch (e) { return resp({ erro: String((e as Error)?.message || e) }, 500); }
 });

@@ -6,7 +6,7 @@ let C;   // { sb, R, esc, toast, app }
 export function initFluig(ctx) { C = ctx; }
 
 let aba = 'lista';          // lista · cacar
-let resultado = null;       // { identificacao, itens, foto }
+let resultado = null;       // { grupos: [{ identificacao, itens }], foto, fotoUrl }
 let vincularA = null;       // id do item da lista que está procurando o Fluig
 let ultimaBusca = '';
 
@@ -85,24 +85,24 @@ function desenharLista(corpo, itens) {
 // ---------- caçar ----------
 function desenharCacar(corpo, vinc) {
   const { sb, esc, toast } = C;
-  const cartao = (c, i) => `<div class="item" style="align-items:flex-start;${c.bloqueado ? 'opacity:.6;filter:grayscale(1)' : ''}">
+  const cartao = g => (c, i) => `<div class="item" style="align-items:flex-start;${c.bloqueado ? 'opacity:.6;filter:grayscale(1)' : ''}">
       <div style="min-width:26px;font-weight:800;color:var(--mut)">${c.fraco ? '' : i + 1}</div>
       <div class="tx" style="min-width:0"><div class="a">${esc(c.produto)}</div>
         <div class="b"><b>Fluig ${esc(c.codigo)}</b>${c.pn ? ` · PN ${esc(c.pn)}` : ''} · ${esc(c.unidade || '')}${c.bloqueado ? ' · <b>BLOQUEADO</b>' : ''}</div>
         ${c.motivo ? `<div class="b" style="color:var(--navy)">💡 ${esc(c.motivo)}</div>` : ''}
         ${c.obs ? `<div class="b muted" style="font-size:12px">${esc(String(c.obs).slice(0, 260))}</div>` : ''}
-        <div style="display:flex;gap:14px;margin-top:4px"><button class="link" data-add="${esc(c.codigo)}" style="font-size:13px">${vinc ? '✓ é este' : '＋ lista'}</button><button class="link" data-copia="${esc(c.codigo)}" style="font-size:13px">copiar nº</button></div></div></div>`;
-  const id = resultado?.identificacao;
-  corpo.innerHTML = `${vinc ? `<div class="card" style="border-left:4px solid #E09A00"><div class="item"><div class="tx"><div class="a">Procurando o Fluig de:</div><div class="b">${esc(vinc.texto)}${vinc.obs ? ' · ' + esc(vinc.obs) : ''}</div></div><button class="link" id="fl-sair">cancelar</button></div></div>` : ''}
+        <div style="display:flex;gap:14px;margin-top:4px"><button class="link" data-add="${g}|${esc(c.codigo)}" style="font-size:13px">${vinc ? '✓ é este' : '＋ lista'}</button><button class="link" data-copia="${esc(c.codigo)}" style="font-size:13px">copiar nº</button></div></div></div>`;
+    corpo.innerHTML = `${vinc ? `<div class="card" style="border-left:4px solid #E09A00"><div class="item"><div class="tx"><div class="a">Procurando o Fluig de:</div><div class="b">${esc(vinc.texto)}${vinc.obs ? ' · ' + esc(vinc.obs) : ''}</div></div><button class="link" id="fl-sair">cancelar</button></div></div>` : ''}
     <div class="card"><div class="form" style="padding-bottom:12px">
-      <label style="margin-top:0">Foto do item (a IA identifica, mesmo sem etiqueta)</label>
+      <label style="margin-top:0">Foto (pode ter vários itens; a IA identifica, mesmo sem etiqueta)</label>
       <div style="display:flex;gap:8px"><label class="btn" style="flex:1;text-align:center;color:#fff">📷 Câmera<input type="file" id="fl-cam" accept="image/*" capture="environment" style="display:none"></label><label class="btn ghost" style="flex:1;text-align:center">🖼 Galeria<input type="file" id="fl-gal" accept="image/*" style="display:none"></label></div>
       <label>Ou escreva</label>
       <div style="display:flex;gap:8px"><input id="fl-q" value="${esc(ultimaBusca)}" placeholder="ex.: bateria 12v bote, nicopress 1/8" style="flex:1;min-width:0"><button class="btn" id="fl-buscar">Buscar</button></div>
       <button class="link" id="fl-ia" style="margin-top:6px">🤖 Não sei o nome — caçar com IA pelo texto</button>
       <div id="fl-log" class="muted"></div></div></div>
-    ${id ? `<div class="card"><div class="item" style="align-items:flex-start">${resultado.fotoUrl ? `<img src="${resultado.fotoUrl}" style="width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none">` : '<span style="font-size:22px">🤖</span>'}<div class="tx"><div class="a">${esc(id.o_que_e || '')}</div><div class="b">${esc([...(id.nomes || [])].join(' · '))}${id.medidas ? '<br>' + esc(id.medidas) : ''}${id.pn ? '<br>PN ' + esc(id.pn) : ''}</div></div></div></div>` : ''}
-    ${resultado ? `<div class="cap">${resultado.itens.length ? 'DO MAIS PROVÁVEL AO MENOS PROVÁVEL' : 'NADA ENCONTRADO'}</div><div class="card">${resultado.itens.map(cartao).join('') || '<div class="muted" style="padding:12px 16px">Tente outra foto (mais perto, com a etiqueta) ou outro nome.</div>'}</div>` : ''}`;
+    ${(resultado?.grupos || []).map((gr, g) => { const id = gr.identificacao, n = resultado.grupos.length; return `
+      ${id ? `<div class="cap">${n > 1 ? `OBJETO ${g + 1} DE ${n}` : 'O QUE A IA VIU'}</div><div class="card"><div class="item" style="align-items:flex-start">${resultado.fotoUrl ? `<img src="${resultado.fotoUrl}" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none">` : '<span style="font-size:22px">🤖</span>'}<div class="tx"><div class="a">${esc(id.o_que_e || '')}</div><div class="b">${esc((id.nomes || []).slice(0, 3).join(' · '))}${id.medidas ? '<br>' + esc(String(id.medidas).slice(0, 160)) : ''}${id.pn ? '<br>PN ' + esc(String(id.pn).slice(0, 80)) : ''}</div></div></div></div>` : ''}
+      <div class="cap" style="margin-top:4px">${gr.itens.length ? 'Fluig · do mais provável ao menos provável' : 'Nada encontrado na lista'}</div><div class="card">${gr.itens.map(cartao(g)).join('') || '<div class="muted" style="padding:12px 16px">Tente outra foto (mais perto, com a etiqueta) ou outro nome.</div>'}</div>`; }).join('')}`;
   const log = m => { document.getElementById('fl-log').textContent = m; };
   const sair = document.getElementById('fl-sair'); if (sair) sair.onclick = () => { vincularA = null; aba = 'lista'; telaFluig(); };
   const mostrar = r => { resultado = r; const y = C.app.scrollTop; telaFluig().then(() => C.app.scrollTo(0, y)); };
@@ -111,10 +111,10 @@ function desenharCacar(corpo, vinc) {
     log('Buscando…');
     const { data, error } = await sb.rpc('buscar_fluig', { q, lim: 40 });
     if (error) return log(error.message);
-    mostrar({ identificacao: null, itens: data || [] });
+    mostrar({ grupos: [{ identificacao: null, itens: data || [] }] });
   };
   const comIA = async (foto, fotoUrl) => {
-    log(foto ? 'A IA está olhando a foto e caçando na lista… (uns 20 s)' : 'A IA está caçando…');
+    log(foto ? 'A IA está olhando a foto e caçando na lista… (uns 20–40 s)' : 'A IA está caçando…');
     const { data, error } = await sb.functions.invoke('caca-fluig', { body: foto ? { foto } : { texto: document.getElementById('fl-q').value.trim() } });
     if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } return log('Erro: ' + (m || error.message)); }
     mostrar({ ...data, fotoUrl, foto });
@@ -137,7 +137,8 @@ function desenharCacar(corpo, vinc) {
   document.getElementById('fl-ia').onclick = () => { if (document.getElementById('fl-q').value.trim().length < 2) return toast('Escreva o que é'); comIA(null, null); };
   corpo.querySelectorAll('[data-copia]').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copia).then(() => toast('Nº copiado')));
   corpo.querySelectorAll('[data-add]').forEach(b => b.onclick = async () => {
-    const c = resultado.itens.find(x => x.codigo === b.dataset.add);
+    const [g, cod] = b.dataset.add.split('|'); const gr = resultado.grupos[+g];
+    const c = gr.itens.find(x => x.codigo === cod);
     if (vinc) {
       const r = await sb.from('lista_compras').update({ codigo: c.codigo, produto: c.produto, unidade: c.unidade }).eq('id', vinc.id);
       if (r.error) return toast(r.error.message);
@@ -145,7 +146,7 @@ function desenharCacar(corpo, vinc) {
     }
     const q = prompt(`Quantidade (${c.unidade || 'UN'}):`, '1'); if (q === null) return;
     const o = prompt('Setor / observação (opcional):', '');
-    const r = await sb.from('lista_compras').insert({ texto: resultado.identificacao?.o_que_e || ultimaBusca || c.produto, codigo: c.codigo, produto: c.produto, unidade: c.unidade, qtd: Number(q.replace(',', '.')) || 1, obs: o?.trim() || null, foto: resultado.foto || null });
+    const r = await sb.from('lista_compras').insert({ texto: gr.identificacao?.o_que_e || ultimaBusca || c.produto, codigo: c.codigo, produto: c.produto, unidade: c.unidade, qtd: Number(q.replace(',', '.')) || 1, obs: o?.trim() || null, foto: resultado.foto || null });
     if (r.error) return toast(r.error.message); toast('Na lista de compras');
   });
 }
