@@ -40,37 +40,41 @@ function vigiar() {
 
 // Recorte: mostra a foto com um quadro arrastável (cantos redimensionam, meio move).
 // Devolve o JPEG já reduzido (máx. 1800 px) do pedaço escolhido, ou null se cancelar.
+function carregarImg(f) {
+  return new Promise((ok, erro) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => erro(new Error('não consegui abrir a foto')); im.src = URL.createObjectURL(f); });
+}
 function recortar(f) {
-  return new Promise(async ok => {
-    const bmp = await createImageBitmap(f);
-    const W = bmp.width, H = bmp.height;
+  return new Promise((ok, falha) => (async () => {
+    const im = await carregarImg(f);           // <img> é mais leve que bitmap no iPhone
+    const W = im.naturalWidth, H = im.naturalHeight;
     const ov = document.createElement('div');
-    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;touch-action:none;user-select:none;-webkit-user-select:none';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column;touch-action:none;user-select:none;-webkit-user-select:none';
     ov.innerHTML = `<div style="color:#fff;text-align:center;padding:calc(env(safe-area-inset-top) + 10px) 12px 8px;font-size:14px">Arraste o quadro e os cantos para enquadrar só o objeto</div>
-      <div id="rc-area" style="flex:1;position:relative;overflow:hidden"><canvas id="rc-cv" style="position:absolute"></canvas>
-        <div id="rc-q" style="position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);box-sizing:border-box">
-          ${['nw', 'ne', 'sw', 'se'].map(k => `<div data-k="${k}" style="position:absolute;width:34px;height:34px;${k[0] === 'n' ? 'top' : 'bottom'}:-17px;${k[1] === 'w' ? 'left' : 'right'}:-17px;display:flex;align-items:center;justify-content:center"><div style="width:16px;height:16px;background:#fff;border-radius:50%"></div></div>`).join('')}
-        </div></div>
+      <div id="rc-area" style="flex:1;position:relative;overflow:hidden;min-height:200px"></div>
       <div style="display:flex;gap:8px;padding:10px 12px calc(env(safe-area-inset-bottom) + 12px)">
         <button class="btn ghost" data-r="cancelar" style="flex:1;background:#222;color:#fff;border-color:#444">Cancelar</button>
         <button class="btn ghost" data-r="inteira" style="flex:1;background:#222;color:#fff;border-color:#444">Foto inteira</button>
         <button class="btn" data-r="ok" style="flex:1.2">Usar recorte</button></div>`;
     document.body.appendChild(ov);
-    const area = ov.querySelector('#rc-area'), cv = ov.querySelector('#rc-cv'), q = ov.querySelector('#rc-q');
-    const aw = area.clientWidth, ah = area.clientHeight, k = Math.min(aw / W, ah / H);
+    const area = ov.querySelector('#rc-area');
+    await new Promise(r => requestAnimationFrame(() => r()));
+    const aw = area.clientWidth || innerWidth, ah = area.clientHeight || innerHeight * 0.7, k = Math.min(aw / W, ah / H);
     const dw = W * k, dh = H * k, ox = (aw - dw) / 2, oy = (ah - dh) / 2;
-    cv.width = Math.round(dw * devicePixelRatio); cv.height = Math.round(dh * devicePixelRatio);
-    cv.style.cssText += `;left:${ox}px;top:${oy}px;width:${dw}px;height:${dh}px`;
-    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    im.style.cssText = `position:absolute;left:${ox}px;top:${oy}px;width:${dw}px;height:${dh}px;pointer-events:none`;
+    area.appendChild(im);
+    const q = document.createElement('div');
+    q.style.cssText = 'position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);box-sizing:border-box';
+    q.innerHTML = ['nw', 'ne', 'sw', 'se'].map(c => `<div data-k="${c}" style="position:absolute;width:40px;height:40px;${c[0] === 'n' ? 'top' : 'bottom'}:-20px;${c[1] === 'w' ? 'left' : 'right'}:-20px;display:flex;align-items:center;justify-content:center"><div style="width:18px;height:18px;background:#fff;border-radius:50%"></div></div>`).join('');
+    area.appendChild(q);
     let r = { x: dw * 0.1, y: dh * 0.1, w: dw * 0.8, h: dh * 0.8 };
     const MIN = 40;
     const pintar = () => Object.assign(q.style, { left: ox + r.x + 'px', top: oy + r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
     pintar();
     let arr = null;
-    area.addEventListener('pointerdown', e => { const alvo = e.target.closest('[data-k]'); arr = { k: alvo?.dataset.k || (e.target.closest('#rc-q') ? 'mover' : null), x: e.clientX, y: e.clientY, r: { ...r } }; if (!arr.k) arr = null; else area.setPointerCapture(e.pointerId); });
+    area.addEventListener('pointerdown', e => { const alvo = e.target.closest('[data-k]'); const k2 = alvo?.dataset.k || (q.contains(e.target) ? 'mover' : null); if (!k2) return; arr = { k: k2, x: e.clientX, y: e.clientY, r: { ...r } }; try { area.setPointerCapture(e.pointerId); } catch { } e.preventDefault(); });
     area.addEventListener('pointermove', e => {
       if (!arr) return;
-      const dx = e.clientX - arr.x, dy = e.clientY - arr.y, o = arr.r; let n = { ...o };
+      const dx = e.clientX - arr.x, dy = e.clientY - arr.y, o = arr.r; const n = { ...o };
       if (arr.k === 'mover') { n.x = Math.min(Math.max(0, o.x + dx), dw - o.w); n.y = Math.min(Math.max(0, o.y + dy), dh - o.h); }
       else {
         if (arr.k.includes('w')) { const x = Math.min(Math.max(0, o.x + dx), o.x + o.w - MIN); n.w = o.w + (o.x - x); n.x = x; }
@@ -80,17 +84,18 @@ function recortar(f) {
       }
       r = n; pintar();
     });
-    area.addEventListener('pointerup', () => { arr = null; });
+    const soltar = () => { arr = null; };
+    area.addEventListener('pointerup', soltar); area.addEventListener('pointercancel', soltar);
     ov.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
       const modo = b.dataset.r; ov.remove();
-      if (modo === 'cancelar') return ok(null);
+      if (modo === 'cancelar') { URL.revokeObjectURL(im.src); return ok(null); }
       const c = modo === 'inteira' ? { x: 0, y: 0, w: W, h: H } : { x: r.x / k, y: r.y / k, w: r.w / k, h: r.h / k };
       const z = Math.min(1, 1800 / Math.max(c.w, c.h));
       const out = document.createElement('canvas'); out.width = Math.round(c.w * z); out.height = Math.round(c.h * z);
-      out.getContext('2d').drawImage(bmp, c.x, c.y, c.w, c.h, 0, 0, out.width, out.height);
-      out.toBlob(ok, 'image/jpeg', 0.85);
+      out.getContext('2d').drawImage(im, c.x, c.y, c.w, c.h, 0, 0, out.width, out.height);
+      out.toBlob(bl => { URL.revokeObjectURL(im.src); ok(bl); }, 'image/jpeg', 0.85);
     });
-  });
+  })().catch(falha));
 }
 
 export async function telaFluig() {
@@ -197,10 +202,11 @@ function desenharCacar(corpo, vinc) {
     resultado = null; vigiar(); telaFluig();
   };
   const foto = async ev => {
-    const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+    const f = ev.target.files[0]; if (!f) return;
     try {
-      const leve = await recortar(f);
-      if (!leve) return;
+      log('Abrindo a foto…');
+      const leve = await recortar(f); ev.target.value = '';
+      if (!leve) return log('');
       log('Enviando a foto…');
       const cam = `${PASTA}/${Date.now().toString(36)}.jpg`;
       const up = await sb.storage.from('certificados').upload(cam, leve, { contentType: 'image/jpeg' });
