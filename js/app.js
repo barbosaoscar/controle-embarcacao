@@ -153,7 +153,7 @@ function desenharNav(rota) {
   $nav.innerHTML = lista.map(([id, nome, svg]) => `<a href="#${id}" class="${rota === id ? 'on' : ''}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>${nome}</a>`).join('');
 }
 async function rotear(manter = false) {
-  const y0 = window.scrollY;
+  const y0 = $app.scrollTop;
   const rota = (location.hash.slice(1) || '').split('/')[0];
   const arg = decodeURIComponent((location.hash.slice(1) || '').split('/')[1] || '');
   if (PAGINA_PASTA) return;
@@ -161,6 +161,7 @@ async function rotear(manter = false) {
   marca(); if (!S.papel) { desenharNav(''); return rota === 'login' ? telaLogin() : telaPin(); }
   if (S.papel === 'sem-perfil') { desenharNav(''); return telaSemPerfil(); }
   if (S.papel === 'bordo') {
+    if (!manter) $app.scrollTo(0, 0);
     const tripul = ['tripulantes', 'tripform', 'listas'].includes(rota);
     desenharNav(tripul ? 'tripulantes' : 'certificados');
     if (rota === 'tripulante') return telaTripulante(arg);
@@ -175,12 +176,12 @@ async function rotear(manter = false) {
   }
   const r = rota || 'inicio';
   desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
-  if (!manter) window.scrollTo(0, 0);
+  if (!manter) $app.scrollTo(0, 0);
   const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias };
   await (telas[r] || telaInicio)();
-  if (manter) window.scrollTo(0, y0);   // marcou algo: continua de onde estava
+  if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
 }
-window.addEventListener('hashchange', rotear);
+window.addEventListener('hashchange', () => rotear());
 
 // ---------- marca (ícone e nome) ----------
 // Na pasta do tripulante, o atalho na tela inicial tem que abrir a PASTA, não o app do barco:
@@ -570,7 +571,7 @@ function telaRotinas() {
     const mes = b.dataset.turmaa, k = 'turmaA-bram@' + mes;
     if (S.feitos.has(k)) { await sb.from('rotinas_feitas').delete().eq('rotina_id', 'turmaA-bram').eq('data_ref', mes); S.feitos.delete(k); }
     else { const { error } = await sb.from('rotinas_feitas').upsert({ rotina_id: 'turmaA-bram', data_ref: mes }); if (error) return toast(error.message); S.feitos.add(k); }
-    const y = window.scrollY; telaRotinas(); window.scrollTo(0, y);
+    const y = $app.scrollTop; telaRotinas(); $app.scrollTo(0, y);
   });
 }
 
@@ -1294,7 +1295,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '91 · 11/12';
+const VERSAO_APP = '92 · 11/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

@@ -300,3 +300,10 @@ button.ft.add{border:1.5px dashed #C8CED6;font-family:inherit;font-size:24px;fon
 .not-nota{margin-top:8px;font-size:13px;background:#EEF3F9;border-radius:8px;padding:6px 10px}
 .not-bts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .calic{font-size:11px;line-height:1;margin-top:1px}
+
+/* app: a página rola dentro de #app e o corpo fica parado — a barra de baixo não "solta" no iPhone */
+html.shell,html.shell body{height:100%;overflow:hidden;overscroll-behavior:none}
+html.shell body{padding-bottom:0}
+html.shell #app{position:fixed;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(76px + var(--safe-b))}
+html.shell body.sem-nav #app{padding-bottom:var(--safe-b)}
+html.shell .nav{transform:translateZ(0)}
