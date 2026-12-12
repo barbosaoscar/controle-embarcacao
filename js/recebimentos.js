@@ -103,9 +103,12 @@ export function lerRequisicoes(XLSX, buf) {
     rows.forEach((r, i) => {
       if (i <= ih) return;
       const abs = rg.s.r + i, topo = topoMescla[abs];
-      const sol = cS < 0 ? null : solDe(i) || (topo != null ? solDe(topo - rg.s.r) : null);
+      let sol = cS < 0 ? null : solDe(i) || (topo != null ? solDe(topo - rg.s.r) : null), inferida = false;
       const cod = codigoFluig(r[cC]); if (!cod || !/^\d\d\.\d{6}$/.test(cod)) return;
-      out.push({ aba: nome, linha: rg.s.r + i + 1, solicitacao: sol, codigo: cod, item: r[cI] != null ? String(r[cI]).trim() : null, quantidade: r[cQ] != null ? String(r[cQ]).trim() : null, data_envio: dataDe(r[cD]), solicitante: r[cP] != null ? String(r[cP]).trim() : null, origem: r[cO] != null ? String(r[cO]).trim() : null, condicao: cR >= 0 && r[cR] != null && String(r[cR]).trim() ? String(r[cR]).trim() : null, data_receb: cDR >= 0 ? dataDe(r[cDR]) : null });
+      // SOLICITAÇÃO vazia (esqueceu de mesclar): se a linha logo acima é da mesma data, é o mesmo pedido
+      const ant = out[out.length - 1];
+      if (!sol && cS >= 0 && ant && ant.aba === nome && ant.linha === rg.s.r + i && ant.solicitacao && ant.data_envio && ant.data_envio === dataDe(r[cD])) { sol = ant.solicitacao; inferida = true; }
+      out.push({ aba: nome, linha: rg.s.r + i + 1, solicitacao: sol, sol_inferida: inferida, codigo: cod, item: r[cI] != null ? String(r[cI]).trim() : null, quantidade: r[cQ] != null ? String(r[cQ]).trim() : null, data_envio: dataDe(r[cD]), solicitante: r[cP] != null ? String(r[cP]).trim() : null, origem: r[cO] != null ? String(r[cO]).trim() : null, condicao: cR >= 0 && r[cR] != null && String(r[cR]).trim() ? String(r[cR]).trim() : null, data_receb: cDR >= 0 ? dataDe(r[cDR]) : null });
     });
   }
   // aba principal = a que tem mais pedidos (é nela que entram os lançamentos do app)
@@ -249,13 +252,25 @@ async function abrirZip(JSZip, buf) {
 // Planilha finalizada: marca os recebidos (Condição + Data de recebimento) e encaixa os lançamentos do app na aba principal,
 // em ordem de data de envio (depois do último pedido com data igual ou anterior). O resto do arquivo fica como estava.
 // ordem: [{linha, data_envio}] das linhas da aba principal; novas: lançamentos do app.
-export async function finalizarXlsx(JSZip, buf, { colunas, principal, ordem = [], marcas = [], novas = [] }) {
+// Estende a mescla da coluna SOLICITAÇÃO da linha de cima até esta linha (ou cria a mescla das duas)
+export function juntarSol(xml, col, linha) {
+  const rx = new RegExp(`<mergeCell ref="${col}(\\d+):${col}(\\d+)"\\s*/>`, 'g');
+  for (const m of xml.matchAll(rx)) { if (+m[1] <= linha && +m[2] >= linha) return xml; }   // já está mesclada
+  const acima = [...xml.matchAll(rx)].find(m => +m[2] === linha - 1);
+  if (acima) return xml.replace(acima[0], `<mergeCell ref="${col}${acima[1]}:${col}${linha}"/>`);
+  const add = `<mergeCell ref="${col}${linha - 1}:${col}${linha}"/>`;
+  if (/<mergeCells count="\d+">/.test(xml)) return xml.replace(/<mergeCells count="(\d+)">/, (m, n) => `<mergeCells count="${+n + 1}">${add}`);
+  if (/<mergeCells\/>/.test(xml)) return xml.replace('<mergeCells/>', `<mergeCells count="1">${add}</mergeCells>`);
+  return xml.replace('</sheetData>', `</sheetData><mergeCells count="1">${add}</mergeCells>`);
+}
+export async function finalizarXlsx(JSZip, buf, { colunas, principal, ordem = [], marcas = [], novas = [], juntar = [] }) {
   const { zip, caminho } = await abrirZip(JSZip, buf);
-  const abas = new Set([...marcas.map(m => m.aba), ...(novas.length ? [principal] : [])]);
+  const abas = new Set([...marcas.map(m => m.aba), ...juntar.map(m => m.aba), ...(novas.length ? [principal] : [])]);
   for (const nome of abas) {
     const path = caminho[nome], cols = colunas[nome]; if (!path || !cols) continue;
     let xml = await zip.file(path).async('string');
     const sCond = cols.cond && estiloComum(xml, cols.cond, false), sData = cols.data && estiloComum(xml, cols.data, true);
+    if (cols.sol) for (const j of juntar.filter(x => x.aba === nome).sort((a, b) => a.linha - b.linha)) xml = juntarSol(xml, cols.sol, j.linha);
     for (const m of marcas.filter(x => x.aba === nome)) {
       if (cols.cond) xml = porCelula(xml, cols.cond + m.linha, s => `<c r="${cols.cond}${m.linha}"${(s || sCond) ? ` s="${s || sCond}"` : ''} t="inlineStr"><is><t>${esc(m.condicao)}</t></is></c>`);
       if (cols.data) xml = porCelula(xml, cols.data + m.linha, s => `<c r="${cols.data}${m.linha}"${(sData || s) ? ` s="${sData || s}"` : ''}><v>${serialDe(m.data)}</v></c>`);
@@ -523,7 +538,8 @@ function secaoPedidos(el, d, emb) {
       const fl = d.apps.length ? Object.fromEntries(((await sb.from('fluig_produtos').select('codigo,produto,unidade').in('codigo', [...new Set(d.apps.map(p => p.codigo))])).data || []).map(f => [f.codigo, f])) : {};
       const novas = d.apps.map(p => ({ ...p, item: fl[p.codigo]?.produto || p.item, quantidade: quantidadeTexto(p.quantidade, fl[p.codigo]?.unidade), ...(ligApp.get(p.id) || {}) }));
       const JSZip = (await import(JSZIP)).default;
-      const out = await finalizarXlsx(JSZip, new Uint8Array(await arq.arrayBuffer()), { colunas: req.colunas || {}, principal: req.principal, ordem, marcas, novas });
+      const { data: inf } = await sb.from('req_pedidos').select('aba,linha').eq('sol_inferida', true);
+      const out = await finalizarXlsx(JSZip, new Uint8Array(await arq.arrayBuffer()), { colunas: req.colunas || {}, principal: req.principal, ordem, marcas, novas, juntar: inf || [] });
       const agora = new Date().toISOString();
       for (const i of pend) await sb.from('dtm_itens').update({ req_id: d.ligacao.get(i.id).pedido.id, aplicado_em: agora }).eq('id', i.id);
       const nome = (req.arquivo || 'Controle de Requisições.xlsx').replace(/^[0-9a-f]{8}-/, '');
