@@ -571,7 +571,8 @@ function secaoDtm(el, d, emb) {
     const vis = its.filter(i => filtro === 'todos' || (filtro === 'com' ? d.ligacao.has(i.id) && !i.removido : !d.ligacao.has(i.id) && !i.removido));
     const sem = its.filter(i => !i.removido && !d.ligacao.has(i.id)).length;
     return `<div class="cap" style="text-transform:none">DTM ${esc(x.numero || '?')} · ${brD(x.data)} · ${its.length} itens · ${ok} com pedido <button class="link" data-xdtm="${x.id}" style="font-size:12px;color:var(--red2)">excluir</button></div><div class="card">${vis.map(linhaItem).join('') || '<div class="muted" style="padding:10px 16px">Nada neste filtro.</div>'}</div>
-      <div style="margin:10px 16px"><button class="btn" data-conf="${x.id}" style="width:100%">✅ Confirmar DTM nos pedidos (${ok} recebido${ok === 1 ? '' : 's'})</button><div class="muted" style="font-size:12px;margin-top:4px">${sem ? `${sem} sem pedido seu serão ignorados. ` : ''}Depois de confirmar, a lista fecha.</div></div>`;
+      <div style="margin:10px 16px"><button class="btn" data-conf="${x.id}" style="width:100%">✅ Confirmar DTM nos pedidos (${ok} recebido${ok === 1 ? '' : 's'})</button><div class="muted" style="font-size:12px;margin-top:4px">${sem ? `${sem} sem pedido seu serão ignorados. ` : ''}Depois de confirmar, a lista fecha.</div>
+        <button class="btn ghost" data-xdtm="${x.id}" style="width:100%;margin-top:8px;color:var(--red2);border-color:var(--red2)">🗑 Excluir esta DTM inteira</button></div>`;
   };
   el.innerHTML = `<div class="cap">DTM · MATERIAL RECEBIDO NA TROCA DE TURMA</div><div class="card"><div class="form" style="padding-bottom:12px">
       <div class="muted" style="margin-bottom:8px">Pode enviar mais de uma. Cada item é ligado a um pedido da planilha (mesmo código, pedido feito até a data da DTM e ainda sem recebimento).</div>
