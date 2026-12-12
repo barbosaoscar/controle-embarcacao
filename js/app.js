@@ -21,6 +21,7 @@ import * as FL from './fluig.js';
 import * as ENF from './enfermaria.js';
 import * as RC from './recebimentos.js';
 import * as DS from './distancia.js';
+import { initArrastar } from './arrastar.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -37,6 +38,7 @@ queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, emai
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
 queueMicrotask(() => DS.initDistancia({ sb, R, esc, toast, app: $app }));
+initArrastar(toast);
 queueMicrotask(() => RC.initRecebimentos({ sb, R, esc, toast, app: $app, ocorrencias: ocorrenciasRelevantes }));
 queueMicrotask(() => ENF.initEnfermaria({ sb, R, esc, toast, app: $app, ocorrencias: ocorrenciasRelevantes }));
 queueMicrotask(() => FL.initFluig({ sb, R, esc, toast, app: $app }));
@@ -1318,7 +1320,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '116 · 12/12';
+const VERSAO_APP = '117 · 12/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

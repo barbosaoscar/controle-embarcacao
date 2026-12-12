@@ -307,3 +307,7 @@ html.shell body{padding-bottom:0}
 html.shell #app{position:fixed;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(76px + var(--safe-b))}
 html.shell body.sem-nav #app{padding-bottom:var(--safe-b)}
 html.shell .nav{transform:translateZ(0)}
+
+/* arrastar e soltar */
+body.arrastando label:has(input[type=file]){outline:2px dashed var(--navy);outline-offset:2px}
+.arr-alvo{outline:3px solid #2E7D32 !important;outline-offset:2px;background-color:#EAF5EA !important}
