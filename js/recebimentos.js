@@ -6,6 +6,7 @@
 //   Quantidade menor que a pedida = PARCIALMENTE RECEBIDO. Data de recebimento = data da DTM (a turma às vezes recebe na véspera).
 // • Baixa a planilha atualizada escrevendo só "Condição de Recebimento" e "Data de recebimento" (o resto do arquivo fica igual).
 // • A Enfermaria usa estes dados (pedidos repetidos e o que já chegou).
+import { abrirScanner } from './scanner.js';
 let C;
 export function initRecebimentos(ctx) { C = ctx; }
 
@@ -518,6 +519,8 @@ function secaoDtm(el, d, emb) {
   el.innerHTML = `<div class="cap">DTM · MATERIAL RECEBIDO NA TROCA DE TURMA</div><div class="card"><div class="form" style="padding-bottom:12px">
       <div class="muted" style="margin-bottom:8px">Pode enviar mais de uma. Cada item é ligado a um pedido da planilha (mesmo código, pedido feito até a data da DTM e ainda sem recebimento).</div>
       <label class="btn" style="text-align:center;color:#fff">📄 Enviar DTM (PDF)<input type="file" id="rc-pdf" accept="application/pdf,.pdf" style="display:none"></label>
+      <button class="btn ghost" id="rc-scan" style="margin-top:8px;width:100%">🧾 Escanear DTM com o celular</button>
+      <div class="muted" style="font-size:12px;margin-top:4px">PDF digital é lido na hora, sem IA. Escaneada (ou PDF de foto), a IA lê as páginas — confira os itens.</div>
       <div id="rc-log3" class="muted" style="margin-top:6px"></div></div></div>
     ${abertas.length ? `<div class="chips">${[['todos', 'Todos'], ['com', 'Com pedido'], ['sem', 'Sem pedido']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}</div>` : ''}
     ${abertas.map(bloco).join('')}
@@ -544,6 +547,29 @@ function secaoDtm(el, d, emb) {
     await sb.from('dtm').update({ confirmada_em: null }).eq('id', +b.dataset.reab); recarregar();
   });
   el.querySelectorAll('[data-xdtm]').forEach(b => b.onclick = async () => { const x = d.dtms.find(t => t.id === +b.dataset.xdtm); if (!confirm(`Excluir a DTM ${x.numero || ''} de ${brD(x.data)} e os itens dela do app?`)) return; await sb.from('dtm').delete().eq('id', x.id); toast('DTM excluída'); recarregar(); });
+  // Salva a DTM lida (digital ou pela IA)
+  const salvar = async (r, nomeArq) => {
+    const ja = d.dtms.find(x => x.numero && x.numero === r.numero);
+    if (!confirm(`DTM ${r.numero || '?'} de ${brD(r.data) || '?'}: ${r.itens.length} itens.${r.ia ? ' (lida pela IA — confira os itens na lista)' : ''}${ja ? ' Ela já foi enviada — substituir?' : ''} Salvar?`)) return log('');
+    if (!r.data) { const v = prompt('Data da DTM (dd/mm/aaaa):', ''); const m = String(v || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (!m) return log('Sem a data da DTM não dá para ligar aos pedidos.'); r.data = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    if (ja) await sb.from('dtm').delete().eq('id', ja.id);
+    const { data: nova, error } = await sb.from('dtm').insert({ numero: r.numero, data: r.data, arquivo: nomeArq }).select('id').single(); if (error) throw error;
+    const ins = await sb.from('dtm_itens').insert(r.itens.map(i => ({ po: i.po || null, req: i.req ? String(i.req).replace(/\D/g, '') || null : null, codigo: i.codigo, descricao: i.descricao || null, quant: i.quant ?? null, unid: i.unid || null, dtm_id: nova.id }))); if (ins.error) throw ins.error;
+    toast('DTM salva'); recarregar();
+  };
+  // PDF de foto (escaneado): a IA lê
+  const lerComIA = async (blob, nomeArq) => {
+    log('Enviando a DTM…');
+    const cam = `dtm/${Date.now().toString(36)}.pdf`;
+    const up = await sb.storage.from('compras').upload(cam, blob, { contentType: 'application/pdf' }); if (up.error) throw up.error;
+    log('A IA está lendo a DTM… (pode levar 1 minuto)');
+    const { data, error } = await sb.functions.invoke('ler-dtm', { body: { caminho: cam } });
+    if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } throw new Error(m || error.message); }
+    const itens = (data.itens || []).map(i => ({ ...i, codigo: codigoFluig(i.codigo) })).filter(i => /^\d\d\.\d{6}$/.test(i.codigo || ''));
+    if (!itens.length) return log('A IA não achou itens com código Fluig. Escaneie de novo com mais luz e as páginas retas.');
+    if (data.cortado) toast('DTM muito grande: pode ter faltado item no fim — confira');
+    await salvar({ numero: data.numero, data: data.data, itens, ia: true }, nomeArq);
+  };
   document.getElementById('rc-pdf').onchange = async ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
     try {
@@ -551,13 +577,11 @@ function secaoDtm(el, d, emb) {
       const pdfjs = await import(PDFJS); pdfjs.GlobalWorkerOptions.workerSrc = PDFJS.replace('pdf.min.mjs', 'pdf.worker.min.mjs');
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
       const r = await lerDtmPdf(doc);
-      if (!r.itens.length) return log('Não achei itens com código Fluig neste PDF.');
-      const ja = d.dtms.find(x => x.numero && x.numero === r.numero);
-      if (!confirm(`DTM ${r.numero || '?'} de ${brD(r.data) || '?'}: ${r.itens.length} itens.${ja ? ' Ela já foi enviada — substituir?' : ''} Salvar?`)) return log('');
-      if (ja) await sb.from('dtm').delete().eq('id', ja.id);
-      const { data: nova, error } = await sb.from('dtm').insert({ numero: r.numero, data: r.data, arquivo: f.name }).select('id').single(); if (error) throw error;
-      const ins = await sb.from('dtm_itens').insert(r.itens.map(i => ({ ...i, dtm_id: nova.id }))); if (ins.error) throw ins.error;
-      toast('DTM salva'); recarregar();
+      if (!r.itens.length) return await lerComIA(f, f.name);   // sem texto: é escaneada
+      await salvar(r, f.name);
     } catch (e) { log('Erro: ' + (e.message || e)); }
   };
+  document.getElementById('rc-scan').onclick = () => abrirScanner(async arq => {
+    try { await lerComIA(arq, arq.name || 'DTM escaneada.pdf'); } catch (e) { log('Erro: ' + (e.message || e)); }
+  }, { esc: C.esc, toast: C.toast });
 }
