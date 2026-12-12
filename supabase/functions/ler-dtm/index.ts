@@ -10,8 +10,8 @@ const SCHEMA = { type: 'object', properties: {
   numero: { type: 'string', description: 'nº da DTM (campo Nº no topo)' }, data: { type: 'string', description: 'data da DTM, AAAA-MM-DD' },
   itens: { type: 'array', items: { type: 'object', properties: {
     po: { type: 'string', description: 'coluna PO/FORM/INVOICE' }, req: { type: 'string', description: 'coluna PKS/CSE/REQ/NF' },
-    codigo: { type: 'string', description: 'COD PROD no formato 10.123456' }, descricao: { type: 'string' },
-    quant: { type: 'number' }, unid: { type: 'string' } }, required: ['codigo', 'quant'] } } }, required: ['itens'] };
+    codigo: { type: 'string', description: 'COD PROD no formato 10.123456; vazio se a coluna estiver em branco' }, descricao: { type: 'string' },
+    quant: { type: 'number' }, unid: { type: 'string' } }, required: ['descricao', 'quant'] } } }, required: ['itens'] };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return resp('ok');
@@ -31,7 +31,7 @@ Deno.serve(async (req) => {
       tools: [{ name: 'resposta', description: 'DTM lida', input_schema: SCHEMA }], tool_choice: { type: 'tool', name: 'resposta' },
       messages: [{ role: 'user', content: [
         { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64(await arq.arrayBuffer()) } },
-        { type: 'text', text: 'DTM (documento de transporte de material) de um navio offshore, escaneada. Transcreva o nº da DTM, a data e TODAS as linhas de itens de todas as páginas: PO, REQ, COD PROD (código Fluig, formato 10.123456), descrição, quantidade e unidade. Linhas sem COD PROD (ex.: cesta metálica) podem ficar de fora. Não invente: se um número estiver ilegível, deixe o item de fora. Datas em AAAA-MM-DD (o documento usa dia/mês/ano). Use a ferramenta "resposta".' },
+        { type: 'text', text: 'DTM (documento de transporte de material) de um navio offshore, escaneada. Transcreva o nº da DTM, a data e TODAS as linhas de itens de todas as páginas: PO, REQ, COD PROD (código Fluig, formato 10.123456), descrição, quantidade e unidade. Muitas DTMs vêm com a coluna COD PROD em branco: nesse caso deixe codigo vazio e transcreva os outros campos. Linhas que não são material (ex.: cesta metálica, contêiner) podem ficar de fora. Não invente código: se estiver ilegível, deixe vazio. Datas em AAAA-MM-DD (o documento usa dia/mês/ano). Use a ferramenta "resposta".' },
       ] }] };
     let r: Response | null = null, j: any = null;
     for (let t = 0; t < 3; t++) {

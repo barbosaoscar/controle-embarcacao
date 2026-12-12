@@ -117,6 +117,14 @@ export function lerRequisicoes(XLSX, buf) {
 // ---------- ligação recebido → pedido ----------
 // itens: dtm_itens (com .data e .numero da DTM); pedidos: req_pedidos. Devolve um mapa id do item → { pedido, condicao, auto }.
 // grupos: código → Set de códigos do mesmo remédio (equivalentes confirmados na Enfermaria)
+const palavras = t => new Set(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z0-9]+/).filter(w => w.length > 1 || /\d/.test(w)));
+// fração das palavras da DTM que aparecem no pedido; número diferente (ex.: tamanho 40 × 45) derruba
+function parecido(a, b) {
+  if (!a.size || !b.size) return 0;
+  const nA = [...a].filter(w => /^\d+$/.test(w)), nB = [...b].filter(w => /^\d+$/.test(w));
+  if (nA.length && nB.length && !nA.some(n => b.has(n))) return 0;
+  return [...a].filter(w => b.has(w)).length / a.size;
+}
 export function vincular(itens, pedidos, grupos = {}) {
   const porId = new Map(pedidos.map(p => [p.id, p]));
   const usados = new Set(itens.filter(i => i.req_id).map(i => i.req_id));
@@ -124,7 +132,17 @@ export function vincular(itens, pedidos, grupos = {}) {
   for (const it of [...itens].sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.id - b.id)) {
     if (it.removido) continue;
     let p = it.req_id ? porId.get(it.req_id) : null, auto = false;
-    if (!p && !it.sem_vinculo && !it.confirmada && it.data) {
+    if (!p && !it.sem_vinculo && !it.confirmada && it.data && !it.codigo) {   // DTM sem COD PROD: liga pela requisição + descrição
+      const ini = isoMenosMeses(it.data, 12), pal = palavras(it.descricao);
+      let cands = pedidos.filter(x => !usados.has(x.id) && !x.condicao && !x.data_receb && x.data_envio && x.data_envio <= it.data && x.data_envio >= ini)
+        .map(x => ({ x, n: parecido(pal, palavras(x.item)) })).filter(c => c.n >= 0.4);
+      const r = it.req ? cands.filter(c => String(c.x.solicitacao || '').includes(it.req)) : [];
+      cands = r.length ? r : cands.filter(c => c.n >= 0.6);   // mesma requisição: basta parecer; sem ela, tem que parecer bem
+      const q = cands.filter(c => numDe(c.x.quantidade) === +it.quant); if (q.length) cands = q;
+      p = cands.sort((a, b) => b.n - a.n || b.x.data_envio.localeCompare(a.x.data_envio))[0]?.x || null;
+      if (p) { usados.add(p.id); auto = true; }
+    }
+    if (!p && !it.sem_vinculo && !it.confirmada && it.data && it.codigo) {
       const ini = isoMenosMeses(it.data, 12);
       const mesmo = grupos[it.codigo] || new Set([it.codigo]);
       let cands = pedidos.filter(x => mesmo.has(x.codigo) && !usados.has(x.id) && !x.condicao && !x.data_receb && x.data_envio && x.data_envio <= it.data && x.data_envio >= ini);
@@ -134,7 +152,7 @@ export function vincular(itens, pedidos, grupos = {}) {
       p = cands.sort((a, b) => b.data_envio.localeCompare(a.data_envio) || b.linha - a.linha)[0] || null;
       if (p) { usados.add(p.id); auto = true; }
     }
-    if (p) { const qp = numDe(p.quantidade), similar = p.codigo !== it.codigo; res.set(it.id, { pedido: p, auto, similar, condicao: !similar && qp && +it.quant < qp ? 'PARCIALMENTE RECEBIDO' : 'RECEBIDO' }); }
+    if (p) { const qp = numDe(p.quantidade), similar = !!it.codigo && p.codigo !== it.codigo; res.set(it.id, { pedido: p, auto, similar, condicao: !similar && qp && +it.quant < qp ? 'PARCIALMENTE RECEBIDO' : 'RECEBIDO' }); }
   }
   return res;
 }
@@ -309,7 +327,7 @@ async function carregar() {
   const itens = ids.length ? (await sb.from('dtm_itens').select('*').in('dtm_id', ids).order('id')).data || [] : [];
   const porDtm = Object.fromEntries((dtms || []).map(d => [d.id, d]));
   itens.forEach(i => { i.data = porDtm[i.dtm_id]?.data; i.numero = porDtm[i.dtm_id]?.numero; i.confirmada = !!porDtm[i.dtm_id]?.confirmada_em; });
-  const cods = [...new Set(itens.map(i => i.codigo))];
+  const cods = [...new Set(itens.map(i => i.codigo).filter(Boolean))];
   const desde = isoMenosMeses((dtms || []).map(d => d.data).filter(Boolean).sort()[0] || new Date().toISOString().slice(0, 10), 12);
   const grupos = await gruposEquivalentes();
   const codsBusca = [...new Set(cods.flatMap(c => [...(grupos[c] || [c])]))];
@@ -505,7 +523,7 @@ function secaoDtm(el, d, emb) {
       : `<span class="muted">sem pedido na planilha${i.sem_vinculo ? ' (desligado)' : ' (máquina?)'}</span>`;
     return `<div class="item" style="align-items:flex-start;${i.removido ? 'opacity:.5' : ''}"><div class="tx" style="min-width:0">
       <div class="a" style="font-size:14px">${esc(String(nome).slice(0, 90))}</div>
-      <div class="b"><b>${esc(i.codigo)}</b> · ${esc(String(i.quant ?? '?').replace('.', ','))} ${esc(i.unid || '')}${i.req ? ` · REQ ${esc(i.req)}` : ''}</div>
+      <div class="b"><b>${i.codigo ? esc(i.codigo) : 'sem código'}</b> · ${esc(String(i.quant ?? '?').replace('.', ','))} ${esc(i.unid || '')}${i.req ? ` · REQ ${esc(i.req)}` : ''}</div>
       <div class="b">${st}</div>
       <div style="display:flex;gap:14px;margin-top:2px">${i.removido ? `<button class="link" data-vol="${i.id}" style="font-size:12px">voltar</button>` : `<button class="link" data-qt="${i.id}" style="font-size:12px">quantidade</button><button class="link" data-rm="${i.id}" style="font-size:12px;color:var(--red2)">remover</button>${l && !feito ? `<button class="link" data-des="${i.id}" style="font-size:12px">não é este pedido</button>` : ''}${!l && i.sem_vinculo ? `<button class="link" data-lig="${i.id}" style="font-size:12px">procurar pedido de novo</button>` : ''}`}</div></div></div>`;
   };
@@ -565,8 +583,10 @@ function secaoDtm(el, d, emb) {
     log('A IA está lendo a DTM… (pode levar 1 minuto)');
     const { data, error } = await sb.functions.invoke('ler-dtm', { body: { caminho: cam } });
     if (error || data?.erro) { let m = data?.erro; try { m ||= (await error.context.json()).erro; } catch { } throw new Error(m || error.message); }
-    const itens = (data.itens || []).map(i => ({ ...i, codigo: codigoFluig(i.codigo) })).filter(i => /^\d\d\.\d{6}$/.test(i.codigo || ''));
-    if (!itens.length) return log('A IA não achou itens com código Fluig. Escaneie de novo com mais luz e as páginas retas.');
+    const itens = (data.itens || []).map(i => { const c = codigoFluig(i.codigo); return { ...i, codigo: /^\d\d\.\d{6}$/.test(c || '') ? c : null }; }).filter(i => i.codigo || (i.descricao && i.quant));
+    if (!itens.length) return log('A IA não achou itens nesta DTM. Escaneie de novo com mais luz e a folha reta.');
+    const semCod = itens.filter(i => !i.codigo).length;
+    if (semCod) toast(`${semCod} itens sem COD PROD na DTM: vou ligar pela requisição e descrição`);
     if (data.cortado) toast('DTM muito grande: pode ter faltado item no fim — confira');
     await salvar({ numero: data.numero, data: data.data, itens, ia: true }, nomeArq);
   };

@@ -311,3 +311,5 @@ html.shell .nav{transform:translateZ(0)}
 /* arrastar e soltar */
 body.arrastando label:has(input[type=file]){outline:2px dashed var(--navy);outline-offset:2px}
 .arr-alvo{outline:3px solid #2E7D32 !important;outline-offset:2px;background-color:#EAF5EA !important}
+@media (hover:hover) and (pointer:fine){label:has(> input[type=file]:not([capture]))::after{content:'ou arraste o arquivo aqui';display:block;font-size:11px;font-weight:400;opacity:.75;margin-top:2px}
+label.ft:has(> input[type=file])::after{content:none}}
