@@ -117,13 +117,22 @@ export function lerRequisicoes(XLSX, buf) {
 // ---------- ligação recebido → pedido ----------
 // itens: dtm_itens (com .data e .numero da DTM); pedidos: req_pedidos. Devolve um mapa id do item → { pedido, condicao, auto }.
 // grupos: código → Set de códigos do mesmo remédio (equivalentes confirmados na Enfermaria)
-const palavras = t => new Set(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z0-9]+/).filter(w => w.length > 1 || /\d/.test(w)));
+const palavras = t => new Set(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  .replace(/(\d)([A-Z])/g, '$1 $2').replace(/([A-Z])(\d)/g, '$1 $2').split(/[^A-Z0-9]+/)
+  .map(w => /^(N|NO|NUM|NUMERO|NR|TAM|TAMANHO)$/.test(w) ? '' : w).filter(w => w.length > 1 || /\d/.test(w)));
 // fração das palavras da DTM que aparecem no pedido; número diferente (ex.: tamanho 40 × 45) derruba
 function parecido(a, b) {
   if (!a.size || !b.size) return 0;
   const nA = [...a].filter(w => /^\d+$/.test(w)), nB = [...b].filter(w => /^\d+$/.test(w));
   if (nA.length && nB.length && !nA.some(n => b.has(n))) return 0;
   return [...a].filter(w => b.has(w)).length / a.size;
+}
+function montarLig(it, p, auto) { const qp = numDe(p.quantidade), similar = !!it.codigo && p.codigo !== it.codigo; return { pedido: p, auto, similar, condicao: !similar && qp && +it.quant < qp ? 'PARCIALMENTE RECEBIDO' : 'RECEBIDO' }; }
+export function melhorPedido(it, pedidos, min = 0.3) {
+  const pal = palavras(it.descricao);
+  const c = pedidos.map(x => ({ x, n: parecido(pal, palavras(x.item)) })).filter(c => c.n >= min);
+  const q = c.filter(z => numDe(z.x.quantidade) === +it.quant);
+  return (q.length ? q : c).sort((a, b) => b.n - a.n)[0]?.x || null;
 }
 export function vincular(itens, pedidos, grupos = {}) {
   const porId = new Map(pedidos.map(p => [p.id, p]));
@@ -152,7 +161,17 @@ export function vincular(itens, pedidos, grupos = {}) {
       p = cands.sort((a, b) => b.data_envio.localeCompare(a.data_envio) || b.linha - a.linha)[0] || null;
       if (p) { usados.add(p.id); auto = true; }
     }
-    if (p) { const qp = numDe(p.quantidade), similar = !!it.codigo && p.codigo !== it.codigo; res.set(it.id, { pedido: p, auto, similar, condicao: !similar && qp && +it.quant < qp ? 'PARCIALMENTE RECEBIDO' : 'RECEBIDO' }); }
+    if (p) res.set(it.id, montarLig(it, p, auto));
+  }
+  // Itens sem código ainda soltos: se um irmão da mesma DTM e mesma REQ já foi ligado, procura na mesma solicitação da planilha
+  const sols = {};
+  for (const it of itens) { const l = res.get(it.id); if (l && it.req && l.pedido.solicitacao) (sols[`${it.dtm_id}|${it.req}`] ||= new Set()).add(l.pedido.solicitacao); }
+  for (const it of itens) {
+    if (it.removido || res.has(it.id) || it.codigo || it.sem_vinculo || it.confirmada || !it.req) continue;
+    const ss = sols[`${it.dtm_id}|${it.req}`]; if (!ss) continue;
+    const pal = palavras(it.descricao);
+    const c = pedidos.filter(x => ss.has(x.solicitacao) && !usados.has(x.id) && !x.condicao && !x.data_receb).map(x => ({ x, n: parecido(pal, palavras(x.item)) })).filter(c => c.n >= 0.4).sort((a, b) => b.n - a.n)[0];
+    if (c) { usados.add(c.x.id); res.set(it.id, montarLig(it, c.x, true)); }
   }
   return res;
 }
@@ -331,7 +350,11 @@ async function carregar() {
   const desde = isoMenosMeses((dtms || []).map(d => d.data).filter(Boolean).sort()[0] || new Date().toISOString().slice(0, 10), 12);
   const grupos = await gruposEquivalentes();
   const codsBusca = [...new Set(cods.flatMap(c => [...(grupos[c] || [c])]))];
-  const pedidos = cods.length ? await todasPaginas(() => sb.from('req_pedidos').select('id,aba,linha,solicitacao,codigo,item,quantidade,data_envio,condicao,data_receb').in('codigo', codsBusca).gte('data_envio', desde).order('id')) : [];
+  let pedidos = cods.length ? await todasPaginas(() => sb.from('req_pedidos').select('id,aba,linha,solicitacao,codigo,item,quantidade,data_envio,condicao,data_receb').in('codigo', codsBusca).gte('data_envio', desde).order('id')) : [];
+  if (itens.some(i => !i.codigo && !i.removido && !i.req_id)) {
+    const abertos = await todasPaginas(() => sb.from('req_pedidos').select('id,aba,linha,solicitacao,codigo,item,quantidade,data_envio,condicao,data_receb').is('condicao', null).is('data_receb', null).gte('data_envio', desde).order('id'));
+    const tem = new Set(pedidos.map(p => p.id)); abertos.forEach(p => { if (!tem.has(p.id)) pedidos.push(p); });
+  }
   const extra = itens.filter(i => i.req_id && !pedidos.some(p => p.id === i.req_id)).map(i => i.req_id);
   if (extra.length) pedidos.push(...((await sb.from('req_pedidos').select('id,aba,linha,solicitacao,codigo,item,quantidade,data_envio,condicao,data_receb').in('id', extra)).data || []));
   const nomes = cods.length ? Object.fromEntries(((await sb.from('fluig_produtos').select('codigo,produto').in('codigo', cods)).data || []).map(f => [f.codigo, f.produto])) : {};
@@ -520,7 +543,7 @@ function secaoDtm(el, d, emb) {
     const feito = l && (l.pedido.condicao || l.pedido.data_receb);
     const st = i.removido ? '<span class="muted">removido</span>'
       : l ? `<span style="color:${l.condicao === 'RECEBIDO' ? 'var(--navy)' : '#E09A00'}">→ ${APP.includes(l.pedido.aba) ? 'lançamento do app' : 'sol. ' + esc(l.pedido.solicitacao || '?')} de ${brD(l.pedido.data_envio)} (${esc(l.pedido.quantidade || '?')}) · <b>${l.condicao === 'RECEBIDO' ? 'recebido' : 'parcial'}</b>${l.similar ? ` (similar ao ${esc(l.pedido.codigo)})` : ''}${feito ? ' · ✓ na planilha' : ''}</span>`
-      : `<span class="muted">sem pedido na planilha${i.sem_vinculo ? ' (desligado)' : ' (máquina?)'}</span>`;
+      : `<span class="muted">sem pedido na planilha${i.sem_vinculo ? ' (desligado)' : ''}</span>${i.sem_vinculo ? '' : ` · <button class="link" data-req="${i.id}" style="font-size:13px;font-weight:700">qual a REQ?</button>`}`;
     return `<div class="item" style="align-items:flex-start;${i.removido ? 'opacity:.5' : ''}"><div class="tx" style="min-width:0">
       <div class="a" style="font-size:14px">${esc(String(nome).slice(0, 90))}</div>
       <div class="b"><b>${i.codigo ? esc(i.codigo) : 'sem código'}</b> · ${esc(String(i.quant ?? '?').replace('.', ','))} ${esc(i.unid || '')}${i.req ? ` · REQ ${esc(i.req)}` : ''}</div>
@@ -550,6 +573,27 @@ function secaoDtm(el, d, emb) {
   el.querySelectorAll('[data-vol]').forEach(b => b.onclick = () => upd(+b.dataset.vol, { removido: false }));
   el.querySelectorAll('[data-des]').forEach(b => b.onclick = () => upd(+b.dataset.des, { sem_vinculo: true, req_id: null }));
   el.querySelectorAll('[data-lig]').forEach(b => b.onclick = () => upd(+b.dataset.lig, { sem_vinculo: false }));
+  el.querySelectorAll('[data-req]').forEach(b => b.onclick = async () => {
+    const i = d.itens.find(x => x.id === +b.dataset.req);
+    const v = prompt(`Nº da REQ deste item na planilha (coluna SOLICITAÇÃO):\n${String(i.descricao || i.codigo || '').slice(0, 70)}`, ''); if (!v) return;
+    const n = String(v).replace(/\D/g, ''); if (n.length < 4) return toast('Número inválido');
+    const { data: ped, error } = await sb.from('req_pedidos').select('id,solicitacao,codigo,item,quantidade,data_envio,condicao,data_receb').ilike('solicitacao', `%${n}%`);
+    if (error) return toast(error.message);
+    const livres = (ped || []).filter(p => !p.condicao && !p.data_receb && !d.itens.some(x => x.req_id === p.id && x.id !== i.id));
+    if (!livres.length) return toast(ped?.length ? `A REQ ${n} já está toda recebida` : `Não achei a REQ ${n} na planilha`);
+    // este item e os irmãos soltos da mesma DTM com a mesma REQ da DTM
+    const alvo = d.itens.filter(x => x.dtm_id === i.dtm_id && !x.removido && !x.req_id && !d.ligacao.has(x.id) && (x.id === i.id || (i.req && x.req === i.req)));
+    let ok = 0, esteOk = false;
+    for (const x of alvo) {
+      const usaCod = x.codigo ? livres.filter(p => p.codigo === x.codigo) : [];
+      const p = usaCod[0] || melhorPedido(x, livres, x.id === i.id && livres.length === 1 ? 0 : 0.3); if (!p) continue;
+      livres.splice(livres.indexOf(p), 1);
+      const r = await sb.from('dtm_itens').update({ req_id: p.id, sem_vinculo: false }).eq('id', x.id); if (r.error) return toast(r.error.message);
+      ok++; if (x.id === i.id) esteOk = true;
+    }
+    toast(esteOk ? `Ligado à REQ ${n}${ok > 1 ? ` (+${ok - 1} itens da mesma REQ)` : ''}` : ok ? `Liguei ${ok} itens, mas este não está na REQ ${n}` : `Este item não está na REQ ${n}`);
+    recarregar();
+  });
   el.querySelectorAll('[data-qt]').forEach(b => b.onclick = () => { const i = d.itens.find(x => x.id === +b.dataset.qt); const v = prompt('Quantidade recebida:', String(i.quant ?? '')); if (v === null) return; const n = numDe(v); if (n == null) return toast('Número inválido'); upd(i.id, { quant: n }); });
   el.querySelectorAll('[data-conf]').forEach(b => b.onclick = async () => {
     const x = d.dtms.find(t => t.id === +b.dataset.conf);
