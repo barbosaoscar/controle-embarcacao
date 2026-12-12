@@ -1,3 +1,4 @@
+import * as DS from './distancia.js';
 import * as SC from './scanner.js';
 // Serviços de bordo: programação diária, estadias (porto/fundeio), fotos, ata e relatório
 let C; // { sb, R, esc, toast, app, cfg }
@@ -256,7 +257,8 @@ export async function telaServico(id) {
       <button type="button" class="ft add" id="s-scan">🧾<span>Escanear</span></button>
       <label class="ft add">🖼️<span>Galeria</span><input type="file" accept="image/*" id="s-foto" multiple hidden></label>
       <label class="ft add">📄<span>PDF</span><input type="file" accept="application/pdf" id="s-pdf" multiple hidden></label></div>
-      ${s.categoria === 'Descarte de resíduos' ? `<div class="muted" style="margin-top:6px">${/mar/i.test(s.titulo) ? 'Descarte ao mar: tire a foto do bandalho pela <b>Câmera</b>.' : 'Descarte para terra: use <b>Escanear</b> para os MRMs (vira um PDF).'}</div>` : ''}`}
+      ${s.categoria === 'Descarte de resíduos' ? (/mar/i.test(s.titulo) ? `<label class="btn" style="text-align:center;color:#fff;margin-top:10px">📍 Foto do bandalho → posição e distância<input type="file" accept="image/*" capture="environment" id="s-gps" hidden></label>
+        <div class="muted" style="margin-top:6px">A foto fica anexada; depois corte para enquadrar só as coordenadas. A distância até a terra entra nas observações.</div><div id="s-gpsmsg" class="muted"></div>` : `<div class="muted" style="margin-top:6px">Descarte para terra: use <b>Escanear</b> para os MRMs (vira um PDF).</div>`) : ''}`}
     <button class="btn red" id="s-salvar">${novo ? 'Adicionar' : 'Salvar'}</button>
     ${novo ? '<div class="muted">Depois de adicionar, abra o serviço para anexar fotos.</div>' : '<button class="btn ghost" id="s-apagar">Apagar serviço</button>'}
   </div></div><div style="height:16px"></div></div>`;
@@ -316,6 +318,28 @@ export async function telaServico(id) {
       await sb.from('servico_fotos').insert({ servico_id: s.id, caminho: cam });
     }
     telaServico(s.id);
+  };
+  const igps = document.getElementById('s-gps');
+  if (igps) igps.onchange = async () => {   // descarte ao mar: anexa a foto do bandalho, lê a posição no recorte e calcula a distância
+    const f = igps.files[0]; if (!f) return;
+    const msg = t => { const el = document.getElementById('s-gpsmsg'); if (el) el.textContent = t; };
+    try {
+      msg('Anexando a foto…');
+      const blob = await reduzirFoto(f);
+      const cam = `${s.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`;
+      const up = await sb.storage.from('servicos').upload(cam, blob, { contentType: 'image/jpeg' }); if (up.error) throw up.error;
+      await sb.from('servico_fotos').insert({ servico_id: s.id, caminho: cam });
+      const r = await DS.lerPosicoesDaFoto(f, 'servicos', `${s.id}/gps`, msg);
+      if (!r) return telaServico(s.id);
+      if (!r.posicoes.length) { C.toast('Não consegui ler a posição — a foto ficou anexada'); return telaServico(s.id); }
+      const linhas = [];
+      for (const p of r.posicoes) { const d = await DS.distanciaTerra(p.lat, p.lon); linhas.push(`📍 ${p.rotulo ? p.rotulo + ': ' : ''}${DS.textoResultado(p, d)}`); }
+      const obsAtual = document.getElementById('s-obs')?.value.trim() || s.obs || '';
+      const obs = [obsAtual, ...linhas].filter(Boolean).join('\n');
+      const { error } = await sb.from('servicos').update({ obs, atualizado_em: new Date().toISOString() }).eq('id', s.id); if (error) throw error;
+      C.toast(linhas.length > 1 ? `${linhas.length} posições — confira com a foto` : 'Posição e distância nas observações — confira com a foto');
+      telaServico(s.id);
+    } catch (e) { msg('Erro: ' + (e.message || e)); }
   };
   const ipdf = document.getElementById('s-pdf');
   if (ipdf) ipdf.onchange = async () => {   // PDF vai como está (ex.: MRM digital)

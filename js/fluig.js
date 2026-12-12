@@ -43,7 +43,7 @@ function vigiar() {
 function carregarImg(f) {
   return new Promise((ok, erro) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => erro(new Error('não consegui abrir a foto')); im.src = URL.createObjectURL(f); });
 }
-function recortar(f) {
+export function recortar(f) {
   return new Promise((ok, falha) => (async () => {
     const im = await carregarImg(f);           // <img> é mais leve que bitmap no iPhone
     const W = im.naturalWidth, H = im.naturalHeight;
