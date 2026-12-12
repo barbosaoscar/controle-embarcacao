@@ -422,20 +422,25 @@ export async function lancarPedidos(itens) {
 // O iPhone só abre o "Compartilhar" logo depois de um toque. Quando o arquivo leva tempo para ficar pronto,
 // mostra um botão: o toque nele abre o Compartilhar na hora.
 export function entregarArquivo(file, titulo = 'Arquivo pronto') {
-  const abrir = async () => {
-    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); return true; } catch (e) { if (e.name === 'AbortError') return true; if (e.name !== 'NotAllowedError') throw e; return false; } }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); return true;
-  };
+  const pc = matchMedia('(hover:hover) and (pointer:fine)').matches;   // computador: baixar é o principal
+  const podeComp = !!navigator.canShare?.({ files: [file] });
+  const url = URL.createObjectURL(file);
   document.getElementById('entrega-arq')?.remove();
   const ov = document.createElement('div'); ov.id = 'entrega-arq';
   ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';
-  ov.innerHTML = `<div style="background:#fff;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);width:100%;max-width:560px">
-    <div style="font-weight:800;font-size:17px">✅ ${titulo}</div><div class="muted" style="margin:4px 0 12px;word-break:break-word">${file.name}</div>
-    <button class="btn" id="entrega-ok" style="width:100%">📤 Salvar / compartilhar</button>
-    <button class="btn ghost" id="entrega-fechar" style="width:100%;margin-top:8px">Fechar</button></div>`;
+  const bBaixar = `<a class="btn${pc || !podeComp ? '' : ' ghost'}" id="entrega-baixar" href="${url}" download="${file.name.replace(/"/g, '')}" style="display:block;width:100%;text-align:center;text-decoration:none;box-sizing:border-box${pc || !podeComp ? ';color:#fff' : ''}">⬇️ Baixar${pc ? ' no computador' : ''}</a>`;
+  const bComp = podeComp ? `<button class="btn${pc ? ' ghost' : ''}" id="entrega-ok" style="width:100%">📤 ${pc ? 'Compartilhar (AirDrop, Mail…)' : 'Salvar / compartilhar'}</button>` : '';
+  ov.innerHTML = `<div style="background:#fff;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);width:100%;max-width:560px;display:flex;flex-direction:column;gap:8px">
+    <div style="font-weight:800;font-size:17px">✅ ${titulo}</div><div class="muted" style="margin:0 0 4px;word-break:break-word">${file.name}</div>
+    ${pc ? bBaixar + bComp : bComp + bBaixar}
+    <button class="btn ghost" id="entrega-fechar" style="width:100%">Fechar</button>
+    ${pc ? '<div class="muted" style="font-size:12px">O arquivo vai para a pasta Downloads.</div>' : ''}</div>`;
   document.body.appendChild(ov);
-  ov.querySelector('#entrega-ok').onclick = async () => { try { if (await abrir()) ov.remove(); } catch (e) { C.toast(e.message || String(e)); } };
-  ov.querySelector('#entrega-fechar').onclick = () => ov.remove();
+  const fechar = () => { ov.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); };
+  ov.querySelector('#entrega-baixar').onclick = () => { setTimeout(fechar, 400); };
+  const ok = ov.querySelector('#entrega-ok');
+  if (ok) ok.onclick = async () => { try { await navigator.share({ files: [file], title: file.name }); fechar(); } catch (e) { if (e.name === 'AbortError') return; C.toast(e.message || String(e)); } };
+  ov.querySelector('#entrega-fechar').onclick = fechar;
 }
 
 // ---------- tela (uma só: planilha de pedidos em cima, DTM embaixo) ----------
