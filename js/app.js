@@ -22,6 +22,7 @@ import * as ENF from './enfermaria.js';
 import * as RC from './recebimentos.js';
 import * as DS from './distancia.js';
 import { initArrastar } from './arrastar.js';
+import * as INAT from './inatividade.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -236,6 +237,7 @@ function telaLogin() {
       <label>E-mail</label><input name="email" type="email" autocomplete="username" required>
       <label>Senha</label><input name="senha" type="password" autocomplete="current-password" required>
       <button class="btn full" style="margin-top:6px">Entrar</button>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;font-size:13px;margin-top:10px;text-align:left;cursor:pointer"><input type="checkbox" id="compart" style="width:auto;margin-top:2px"${INAT.compartilhado() ? ' checked' : ''}> Computador compartilhado (ex.: PC do passadiço): sair sozinho após 15 min sem uso</label>
     </form>
     <div style="text-align:center;margin-top:14px"><a class="link" href="#">‹ Voltar ao PIN</a></div>
   </div></div>`;
@@ -244,6 +246,7 @@ function telaLogin() {
     const f = new FormData(ev.target);
     const { error } = await sb.auth.signInWithPassword({ email: f.get('email'), password: f.get('senha') });
     if (error) return toast('E-mail ou senha incorretos');
+    INAT.setCompartilhado(document.getElementById('compart').checked);
     location.hash = ''; await iniciar();
   };
 }
@@ -254,6 +257,7 @@ function telaPin() {
     <div class="muted" style="text-align:center;margin-top:4px">Digite o PIN de bordo</div>
     <div class="pin">${Array.from({ length: 6 }, (_, i) => `<input inputmode="numeric" maxlength="1" data-i="${i}">`).join('')}</div>
     <button class="btn red full" id="ok">Entrar</button>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;font-size:13px;margin-top:10px;text-align:left;cursor:pointer"><input type="checkbox" id="compart" style="width:auto;margin-top:2px"${INAT.compartilhado() ? ' checked' : ''}> Computador compartilhado (ex.: PC do passadiço): sair sozinho após 15 min sem uso</label>
     <div style="text-align:center;margin-top:12px"><a class="link" style="color:var(--mut);font-weight:500" href="#login">Entrar com e-mail</a></div>
   </div></div>`;
   const ins = [...$app.querySelectorAll('.pin input')];
@@ -264,6 +268,7 @@ function telaPin() {
     const pin = ins.map(x => x.value).join('');
     const { error } = await sb.auth.signInWithPassword({ email: EMAIL_BORDO, password: pin });
     if (error) { toast('PIN incorreto'); ins.forEach(x => x.value = ''); ins[0].focus(); return; }
+    INAT.setCompartilhado(document.getElementById('compart').checked);
     location.hash = ''; await iniciar();
   };
   document.getElementById('ok').onclick = entrar;
@@ -1211,6 +1216,8 @@ async function telaAjustes() {
   <div class="card"><div class="form"><div class="muted">Baixa um .zip com todos os PDFs guardados (inclusive versões antigas), uma pasta por tripulante, separada em Marinha, NR, Bram, Petrobras… Todos juntos dá uns 330 MB: melhor com Wi-Fi bom, de preferência no notebook. Com internet fraca, baixe um tripulante por vez.</div>
   <select id="bk-quem"><option value="">Todos os tripulantes</option>${S.trip.map(t => `<option value="${esc(t.id)}">${esc(t.cargo)} ${esc(t.nome)}</option>`).join('')}</select>
   <button class="btn" id="bk-ir">Baixar .zip</button><div id="bk-log" class="muted"></div></div></div>` : ''}
+  <div class="cap">ESTE APARELHO</div>
+  <div class="card pad"><label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="compart-cfg" style="width:auto;margin-top:3px"${INAT.compartilhado() ? ' checked' : ''}><span><b>Computador compartilhado</b><br><span class="muted">Sai sozinho após 15 min sem uso (avisa 1 min antes). Vale só para este navegador — deixe desmarcado no seu celular e no seu PC.</span></span></label></div>
   <div class="card pad" style="margin-bottom:20px"><button class="btn ghost full" id="sair">Sair</button></div></div>`;
   const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
   document.getElementById('spg').onclick = () => salvarCfg('pragas_cert', Object.fromEntries([...$app.querySelectorAll('.pg')].map(i => [i.dataset.k, i.value.trim()])));
@@ -1240,6 +1247,7 @@ async function telaAjustes() {
   const bk = document.getElementById('bk-ir');
   if (bk) bk.onclick = () => baixarBackup(document.getElementById('bk-quem').value, bk, document.getElementById('bk-log'));
   document.getElementById('sair').onclick = sair;
+  document.getElementById('compart-cfg').onchange = e => { INAT.setCompartilhado(e.target.checked); toast(e.target.checked ? 'Este computador sai sozinho após 15 min sem uso' : 'Este aparelho fica logado'); };
   document.getElementById('push').onclick = ativarPush;
   document.getElementById('imp').onclick = importarPacote;
   document.getElementById('imppdf').onclick = async () => {
@@ -1320,7 +1328,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '122 · 12/12';
+const VERSAO_APP = '123 · 12/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
@@ -1344,4 +1352,5 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(r => { r.update(); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); }); }).catch(() => { });
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.papel = null; } });
-iniciar();
+INAT.initInatividade(sb, sair, toast);
+INAT.verificarAoAbrir(sb).finally(iniciar);
