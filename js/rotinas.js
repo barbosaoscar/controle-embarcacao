@@ -135,7 +135,7 @@ export const ROTINAS = [
   { id: 'manut-mnc', titulo: 'Verificar manutenções para os MNC', tipo: 'algum' },
   // Periódicas com data
   // Periódicas: a próxima data conta a partir do dia em que foi feita (Ajustável no próprio item: "alterar data")
-  { id: 'fit-test', titulo: 'Fit Test (anual)', tipo: 'periodica', meses: 12, base: '2027-05-08' },
+  { id: 'fit-test', titulo: 'Fit Test (anual)', tipo: 'periodica', meses: 12, base: '2027-04-14' },   // turma B: feito 14/04/2026
   { id: 'lub-cabos', titulo: 'Lubrificação dos cabos de aço (semestral)', tipo: 'periodica', meses: 6, base: '2026-11-25' },
   { id: 'lub-graxeiras', titulo: 'Lubrificação das graxeiras (mensal)', tipo: 'periodica', meses: 1, base: '2026-12-09' },
 ];
