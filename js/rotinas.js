@@ -110,8 +110,7 @@ export const ROTINAS = [
   { id: 'bram-ferramentas', titulo: 'Formulário mensal – Verificação Mensal de Ferramentas e Equip. Manuais', tipo: 'mensal_bram' },
   { id: 'bram-amarracao', titulo: 'Formulário mensal – Cabos de Amarração e Reboque de Emergência', tipo: 'mensal_bram' },
   { id: 'bram-queda', titulo: 'Formulário mensal – Inspeção de Queda de Objetos', tipo: 'mensal_bram' },
-  { id: 'bram-quimicos', titulo: 'Formulário mensal – Inventário de Produtos Químicos', tipo: 'mensal_bram' },
-  { id: 'bram-tintas', titulo: 'Formulário mensal – Inventário do Paiol de Tintas', tipo: 'mensal_bram' },
+  { id: 'bram-quimicos', titulo: 'Formulário mensal – Inventário do Paiol Químico (tintas e produtos químicos)', tipo: 'mensal_bram' },
   // Treinamentos mensais: mesma regra de mês (prazo no fim do mês ou no desembarque); pergunta a data e se o bote desceu
   { id: 'treino-bote', titulo: 'Treinamento mensal do bote de resgate', tipo: 'mensal_bram', grupo: 'Treinamentos mensais', bote: true },
   // Final do embarque (véspera do desembarque)
