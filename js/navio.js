@@ -1,6 +1,6 @@
 // Certificados da embarcação: importação da planilha exportada do sistema da empresa e lista de vencimentos.
 let C = null;
-const V = { filtro: 'todos', busca: '' };
+const V = { filtro: 'resumo', busca: '' };
 export function initNavio(ctx) { C = ctx; }
 
 export const nomeCurto = s => String(s || '').split(/\s+\/\s+|\s*\|\|\s*/)[0].trim();
@@ -50,11 +50,61 @@ export async function importar(file) {
   if (!itens.length) throw new Error('Nenhum certificado encontrado na planilha');
   const comVal = itens.filter(i => i.validade).length;
   if (!confirm(`${itens.length} certificados encontrados (${comVal} com validade).\nSubstituir a lista atual de certificados da embarcação?`)) return null;
-  let r = await C.sb.from('itens_seguranca').delete().eq('origem', 'embarcacao');
+  // compara com a lista anterior para saber o que foi renovado
+  const { data: velhos } = await C.sb.from('itens_seguranca').select('item,local,emissor,numero,emissao,validade').eq('origem', 'embarcacao').order('id');
+  const em = new Date().toISOString().slice(0, 10), porItem = {};
+  (velhos || []).forEach(v => (porItem[v.item] ||= []).push(v));
+  const vistos = {}, mud = [];
+  for (const n of itens) {
+    const k = vistos[n.item] = (vistos[n.item] ?? -1) + 1, v = (porItem[n.item] || [])[k];
+    if (!velhos?.length) break;
+    if (!v) { if (n.validade || n.emissao) mud.push({ item: n.item, emissor: n.emissor, numero: n.numero, emissao: n.emissao, validade: n.validade, ant: null, novo: true, em }); continue; }
+    if ((v.validade || '') !== (n.validade || '') || (v.emissao || '') !== (n.emissao || '') || (v.numero || '') !== (n.numero || ''))
+      mud.push({ item: n.item, emissor: n.emissor, numero: n.numero, emissao: n.emissao, validade: n.validade, ant: v.validade, em });
+  }
+  const lim = new Date(Date.now() - 200 * 864e5).toISOString().slice(0, 10);
+  const hist = (((C.cfg() || {}).navio_mudancas) || []).filter(x => x.em >= lim).concat(mud);
+  let r = await C.sb.from('config').upsert({ chave: 'navio_mudancas', valor: hist, atualizado_em: new Date().toISOString() }); if (r.error) throw r.error;
+  r = await C.sb.from('itens_seguranca').delete().eq('origem', 'embarcacao');
   if (r.error) throw r.error;
   for (let i = 0; i < itens.length; i += 200) { r = await C.sb.from('itens_seguranca').insert(itens.slice(i, i + 200)); if (r.error) throw r.error; }
   await C.sb.from('config').upsert({ chave: 'navio_import', valor: { em: new Date().toISOString(), arquivo: file.name, total: itens.length }, atualizado_em: new Date().toISOString() });
   return itens.length;
+}
+
+const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const brI = iso => iso ? iso.split('-').reverse().join('/') : '';
+const assin = i => [i.item, i.emissor || '', i.numero || '', i.validade || ''].join('|');
+function semDup(l) { const v = new Set(); return l.filter(i => { const k = assin(i) + '|' + (i.obs || ''); if (v.has(k)) return false; v.add(k); return true; }); }
+
+// Atualizados no embarque e vencimentos do mês atual e dos 2 seguintes
+export function montarResumo(todos, mudancas, emb, hojeISO) {
+  const ini = emb?.inicio ? C.R.iso(emb.inicio) : null, fim = hojeISO;
+  const lista = semDup(todos);
+  const atu = new Map();
+  if (ini) {
+    lista.filter(i => i.emissao && i.emissao >= ini && i.emissao <= fim).forEach(i => atu.set(assin(i), { ...i }));
+    (mudancas || []).filter(m => m.em >= ini && m.validade).forEach(m => { const k = assin(m); atu.set(k, { ...(atu.get(k) || m), ant: m.ant, novo: m.novo }); });
+  }
+  const [a, m] = hojeISO.split('-').map(Number), meses = [];
+  for (let k = 0; k < 3; k++) {
+    const mm = (m - 1 + k) % 12, aa = a + Math.floor((m - 1 + k) / 12), pref = `${aa}-${String(mm + 1).padStart(2, '0')}`;
+    meses.push({ nome: `${MES[mm]}/${aa}`, itens: lista.filter(i => i.validade && i.validade.startsWith(pref)).sort((x, y) => x.validade.localeCompare(y.validade)) });
+  }
+  const vencidos = lista.filter(i => i.validade && i.validade < hojeISO.slice(0, 8) + '01').sort((x, y) => x.validade.localeCompare(y.validade));
+  return { ini, fim, atualizados: [...atu.values()].sort((x, y) => (x.item).localeCompare(y.item, 'pt', { numeric: true })), meses, vencidos };
+}
+export function textoEmail(rs, navio, importadoEm) {
+  const lin = i => `- ${nomeCurto(i.item)}${i.emissor ? ` (${i.emissor})` : ''}${i.numero && i.numero !== 'S/N' ? `, nº ${i.numero}` : ''}`;
+  const sec = (t, l, f) => `${t} (${l.length}):\n${l.length ? l.map(f).join('\n') : '- Nenhum.'}`;
+  const partes = [`Prezados,`, `Segue a situação dos certificados da embarcação ${navio}${importadoEm ? `, conforme o sistema em ${importadoEm}` : ''}.`];
+  let n = 1;
+  if (rs.ini) partes.push(sec(`${n++}) Certificados atualizados durante o embarque (${brI(rs.ini)} a ${brI(rs.fim)})`, rs.atualizados,
+    i => `${lin(i)}${i.emissao ? ` — emitido em ${brI(i.emissao)}` : ''}${i.validade ? `, válido até ${brI(i.validade)}` : ''}${i.ant && i.ant !== i.validade ? ` (antes: ${brI(i.ant)})` : ''}`));
+  if (rs.vencidos.length) partes.push(sec(`${n++}) Vencidos`, rs.vencidos, i => `${lin(i)} — venceu em ${brI(i.validade)}`));
+  rs.meses.forEach(mm => partes.push(sec(`${n++}) A vencer em ${mm.nome}`, mm.itens, i => `${lin(i)} — vence em ${brI(i.validade)}`)));
+  partes.push('Atenciosamente,\nIMT Oscar Barbosa\n' + navio);
+  return partes.join('\n\n');
 }
 
 function pill(i) {
@@ -73,6 +123,9 @@ export async function telaNavio() {
   const dias = i => i.validade ? R.difDias(h, R.d(i.validade)) : null;
   const n = { venc: todos.filter(i => dias(i) !== null && dias(i) < 0).length, n90: todos.filter(i => dias(i) !== null && dias(i) >= 0 && dias(i) <= 90).length, sem: todos.filter(i => !i.validade).length };
   const b = V.busca.toLowerCase();
+  const navio = ((C.cfg() || {}).embarcacao || {}).nome || 'Stim Star Brasil';
+  const rs = montarResumo(todos, (C.cfg() || {}).navio_mudancas, C.embarque?.(), R.iso(h));
+  const impBr = cfgImp ? R.br(new Date(cfgImp.em)) : '';
   const lista = todos.filter(i => (V.filtro === 'todos' || (V.filtro === 'venc' && dias(i) !== null && dias(i) < 0) || (V.filtro === '90' && dias(i) !== null && dias(i) <= 90) || (V.filtro === 'sem' && !i.validade))
     && (!b || `${i.item} ${i.emissor || ''} ${i.numero || ''}`.toLowerCase().includes(b)));
   const ordenar = V.filtro === '90' || V.filtro === 'venc';
@@ -84,16 +137,36 @@ export async function telaNavio() {
     <div class="t2">${todos.length ? `${todos.length} certificados · ${cfgImp ? 'importado em ' + R.br(new Date(cfgImp.em)) : ''}` : 'Nenhuma planilha importada ainda'}</div>
     <label class="btn sm" style="background:#fff;color:var(--navy);margin-top:12px;display:inline-flex;align-items:center;cursor:pointer">Importar planilha do sistema (.xlsx)<input type="file" id="nv-arq" accept=".xlsx,.xls" style="display:none"></label>
     <div class="t2" style="margin-top:8px">Faça no começo e no fim do embarque. A lista nova substitui a anterior.</div></header>
-  <div class="seg">${chip('todos', 'Todos')}${chip('venc', `Vencidos (${n.venc})`)}${chip('90', `Até 90 dias (${n.n90})`)}${chip('sem', `Sem validade (${n.sem})`)}</div>
+  <div class="seg">${chip('resumo', 'Resumo')}${chip('todos', 'Todos')}${chip('venc', `Vencidos (${n.venc})`)}${chip('90', `Até 90 dias (${n.n90})`)}${chip('sem', `Sem validade (${n.sem})`)}</div>
   <div style="padding:0 14px 6px"><input id="nv-busca" placeholder="Buscar por nome, emissor ou número" value="${esc(V.busca)}" style="width:100%;height:40px;border:1px solid #D5DAE0;border-radius:10px;padding:0 12px"></div>
-  ${Object.entries(grupos).map(([g, its]) => `<div class="cap">${esc(g)}</div><div class="card">${its.map(i => `<div class="item"><div class="tx"><div class="a">${esc(nomeCurto(i.item))}</div><div class="b">${[i.emissor, i.numero && i.numero !== 'S/N' ? 'nº ' + i.numero : '', i.pasta, i.local && i.local !== 'Stim Star Brasil' ? i.local : ''].filter(Boolean).map(esc).join(' · ')}${i.obs ? `<br><span style="color:var(--red2)">${esc(i.obs.slice(0, 160))}</span>` : ''}</div></div>${pill(i)}</div>`).join('')}</div>`).join('') || `<div class="vazio">${todos.length ? 'Nada nesse filtro.' : 'Importe a planilha exportada do sistema de gestão da empresa.'}</div>`}
+  ${V.filtro === 'resumo' ? htmlResumo(rs, todos.length) : Object.entries(grupos).map(([g, its]) => `<div class="cap">${esc(g)}</div><div class="card">${its.map(i => `<div class="item"><div class="tx"><div class="a">${esc(nomeCurto(i.item))}</div><div class="b">${[i.emissor, i.numero && i.numero !== 'S/N' ? 'nº ' + i.numero : '', i.pasta, i.local && i.local !== 'Stim Star Brasil' ? i.local : ''].filter(Boolean).map(esc).join(' · ')}${i.obs ? `<br><span style="color:var(--red2)">${esc(i.obs.slice(0, 160))}</span>` : ''}</div></div>${pill(i)}</div>`).join('')}</div>`).join('') || `<div class="vazio">${todos.length ? 'Nada nesse filtro.' : 'Importe a planilha exportada do sistema de gestão da empresa.'}</div>`}
   <div style="height:16px"></div></div>`;
   C.app.querySelectorAll('[data-f]').forEach(x => x.onclick = () => { V.filtro = x.dataset.f; telaNavio(); });
+  const txt = () => textoEmail(rs, navio, impBr);
+  const bc = document.getElementById('nv-copiar');
+  if (bc) bc.onclick = async () => { try { await navigator.clipboard.writeText(txt()); C.toast('Texto copiado — cole no e-mail'); } catch { const t = document.createElement('textarea'); t.value = txt(); document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); C.toast('Texto copiado — cole no e-mail'); } };
+  const be = document.getElementById('nv-email');
+  if (be) be.onclick = () => { location.href = `mailto:?subject=${encodeURIComponent(`Certificados da embarcação ${navio} — ${impBr || R.br(h)}`)}&body=${encodeURIComponent(txt())}`; };
+  const bv = document.getElementById('nv-ver'); if (bv) bv.onclick = () => { const p = document.getElementById('nv-txt'); p.hidden = !p.hidden; if (!p.hidden) p.textContent = txt(); };
   const bs = document.getElementById('nv-busca');
   bs.oninput = () => { V.busca = bs.value; clearTimeout(V.t); V.t = setTimeout(() => { telaNavio().then(() => { const e = document.getElementById('nv-busca'); e.focus(); e.setSelectionRange(e.value.length, e.value.length); }); }, 350); };
   document.getElementById('nv-arq').onchange = async ev => {
     const f = ev.target.files[0]; if (!f) return;
-    try { const q = await importar(f); if (q) { C.toast(`${q} certificados importados`); await C.recarregarCfg(); telaNavio(); } }
+    try { const q = await importar(f); if (q) { C.toast(`${q} certificados importados`); await C.recarregarCfg(); V.filtro = 'resumo'; telaNavio(); } }
     catch (e) { C.toast(e.message || String(e)); }
   };
+}
+
+function htmlResumo(rs, total) {
+  const { esc } = C;
+  if (!total) return '<div class="vazio">Importe a planilha de certificados do sistema.</div>';
+  const it = (i, extra) => `<div class="item"><div class="tx"><div class="a">${esc(nomeCurto(i.item))}</div><div class="b">${[i.emissor, i.numero && i.numero !== 'S/N' ? 'nº ' + i.numero : ''].filter(Boolean).map(esc).join(' · ')}</div></div><div style="text-align:right;font-size:12px;white-space:nowrap">${extra}</div></div>`;
+  const bloco = (t, l, f, cor) => `<div class="cap"${cor ? ` style="color:${cor}"` : ''}>${esc(t)} (${l.length})</div><div class="card">${l.length ? l.map(f).join('') : '<div class="vazio" style="padding:12px">Nenhum.</div>'}</div>`;
+  return `<div style="padding:4px 14px 6px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn" id="nv-copiar">📋 Copiar texto do e-mail</button><button class="btn ghost" id="nv-email">✉️ Abrir no e-mail</button></div>
+    <div style="padding:0 14px 6px"><button class="link" id="nv-ver" style="font-size:13px">Ver o texto</button><pre id="nv-txt" hidden style="white-space:pre-wrap;font:13px/1.45 inherit;background:#fff;border:1px solid #D5DAE0;border-radius:10px;padding:12px;margin-top:6px"></pre></div>
+    ${rs.ini ? bloco(`Atualizados no embarque · desde ${brI(rs.ini)}`, rs.atualizados, i => it(i, `<span class="pill o">${brI(i.validade) || 'sem validade'}</span>${i.ant && i.ant !== i.validade ? `<div class="muted" style="margin-top:3px">antes ${brI(i.ant)}</div>` : i.emissao ? `<div class="muted" style="margin-top:3px">emitido ${brI(i.emissao)}</div>` : ''}`)) : '<div class="muted" style="padding:8px 16px">Configure a escala para saber o período do embarque.</div>'}
+    ${rs.vencidos.length ? bloco('Vencidos', rs.vencidos, i => it(i, `<span class="pill v">${brI(i.validade)}</span>`), 'var(--red2)') : ''}
+    ${rs.meses.map((mm, k) => bloco(`A vencer em ${mm.nome}`, mm.itens, i => it(i, `<span class="pill ${k === 0 ? 'v' : 'a'}">${brI(i.validade)}</span>`))).join('')}
+    <div class="muted" style="padding:8px 16px">“Atualizados” = emitidos durante o embarque ou com validade/número diferente da importação anterior.</div>`;
 }
