@@ -88,8 +88,10 @@ export async function telaManuais() {
   const novas = lista.filter(m => ult && m.mudou_em === ult);
   const recentes = lista.filter(m => m.data_rev && m.data_rev >= lim30).sort((a, b) => b.data_rev.localeCompare(a.data_rev));
   const acomp = lista.filter(m => m.acompanhar);
+  const emb = C.embarque?.(), iniEmb = emb ? R.iso(emb.inicio) : null, hojeISO = R.iso(h);
+  const noEmb = iniEmb ? lista.filter(m => m.data_rev && m.data_rev >= iniEmb && m.data_rev <= hojeISO).sort((a, b) => b.data_rev.localeCompare(a.data_rev)) : [];
   const b = V.busca.toLowerCase();
-  let ver = V.aba === 'novas' ? novas : V.aba === '30' ? recentes : V.aba === 'acomp' ? acomp : lista;
+  let ver = V.aba === 'novas' ? novas : V.aba === 'emb' ? noEmb : V.aba === '30' ? recentes : V.aba === 'acomp' ? acomp : lista;
   if (V.so && V.aba !== 'acomp') ver = ver.filter(m => m.acompanhar);
   if (b) ver = ver.filter(m => `${m.nome} ${m.doc_no} ${m.tipo || ''}`.toLowerCase().includes(b));
   const total = ver.length, todosVer = ver; ver = ver.slice(0, 150);
@@ -104,10 +106,11 @@ export async function telaManuais() {
     ${novAcomp ? `<div class="t2" style="margin-top:6px;color:#FFC93C">★ ${novAcomp} documento(s) que você acompanha mudaram na última importação</div>` : ''}
     <label class="btn sm" style="background:#fff;color:var(--navy);margin-top:12px;display:inline-flex;cursor:pointer">Importar resumo de manuais (.xlsx)<input type="file" id="mn-arq" accept=".xlsx,.xls" style="display:none"></label>
     <div class="t2" style="margin-top:8px">Faça no começo do embarque. O app compara com a importação anterior e mostra só o que mudou.</div></header>
-  <div class="seg">${chip('novas', `Mudaram (${novas.length})`)}${chip('30', `Revisados em 30 dias (${recentes.length})`)}${chip('acomp', `★ Acompanho (${acomp.length})`)}${chip('todos', 'Todos')}</div>
+  <div class="seg">${iniEmb ? chip('emb', `No embarque (${noEmb.length})`) : ''}${chip('novas', `Mudaram (${novas.length})`)}${chip('30', `Revisados em 30 dias (${recentes.length})`)}${chip('acomp', `★ Acompanho (${acomp.length})`)}${chip('todos', 'Todos')}</div>
   <div style="padding:8px 14px;display:flex;gap:10px;align-items:center"><input id="mn-busca" placeholder="Buscar por nome ou número" value="${esc(V.busca)}" style="flex:1;height:40px;border:1px solid #D5DAE0;border-radius:10px;padding:0 12px">
     ${V.aba !== 'acomp' ? `<label style="font-size:13px;display:flex;gap:5px;align-items:center;white-space:nowrap"><input type="checkbox" id="mn-so" ${V.so ? 'checked' : ''} style="width:auto;height:auto"> só ★</label>` : ''}</div>
-  ${total ? `<div style="padding:0 14px 8px"><button class="btn ghost sm" id="mn-copiar" style="width:100%">📋 Copiar esta lista (${total}) — cola no Excel em colunas</button></div>` : ''}
+  ${total ? `<div style="padding:0 14px 8px"><button class="btn ghost sm" id="mn-copiar" style="width:100%">📋 Copiar esta lista (${total}) para e-mail</button></div>` : ''}
+  ${V.aba === 'emb' ? `<div class="muted" style="padding:0 16px 8px">Revisados de ${R.br(emb.inicio)} até hoje (data da revisão no sistema).</div>` : ''}
   <div class="card">${ver.map(linha).join('') || `<div class="vazio">${!imp ? 'Importe o resumo de manuais exportado do sistema da empresa.' : V.aba === 'novas' && imp.primeira ? 'A primeira importação é a referência. Na próxima, aparece aqui tudo o que for revisado.' : 'Nada por aqui.'}</div>`}</div>
   ${total > 150 ? `<div class="muted" style="padding:8px 16px">Mostrando 150 de ${total}. Use a busca para achar os outros.</div>` : ''}
   <div class="muted" style="padding:8px 16px">Toque na ★ para acompanhar um documento. Os formulários que o app preenche já vêm marcados.</div>
@@ -120,7 +123,8 @@ export async function telaManuais() {
     if (error) return C.toast(error.message); telaManuais();
   });
   const cp = document.getElementById('mn-copiar');
-  if (cp) cp.onclick = () => copiarLista(todosVer, R);
+  const titulos = { emb: `revisados durante o embarque (${R.br(emb?.inicio || h)} a ${R.br(h)})`, novas: 'revisados na última atualização do sistema', '30': 'revisados nos últimos 30 dias', acomp: 'que acompanho', todos: 'da empresa' };
+  if (cp) cp.onclick = () => copiarLista(todosVer, R, titulos[V.aba] || '');
   const bs = document.getElementById('mn-busca');
   bs.oninput = () => { V.busca = bs.value; clearTimeout(V.t); V.t = setTimeout(() => telaManuais().then(() => { const e = document.getElementById('mn-busca'); e.focus(); e.setSelectionRange(e.value.length, e.value.length); }), 350); };
   document.getElementById('mn-arq').onchange = async ev => {
@@ -131,20 +135,15 @@ export async function telaManuais() {
   };
 }
 
-// Copia a lista que está na tela: no Excel/Sheets cola em colunas; no e-mail/Word cola como tabela
-async function copiarLista(l, R) {
-  const cab = ['Nº do documento', 'Documento', 'Tipo', 'Seção', 'Rev. anterior', 'Rev.', 'Data da revisão', 'Situação'];
-  const lin = l.map(m => [m.doc_no, pt(m.nome), (m.tipo || '').trim(), (m.secao || '').replace(/^Seção\/Section\s*/, 'Seção '), m.rev_ant ?? '', m.rev ?? '', m.data_rev ? R.br(R.d(m.data_rev)) : '', m.status || '']
-    .map(v => String(v).replace(/[\t\r\n]+/g, ' ').trim()));
-  const tsv = [cab, ...lin].map(r => r.join('\t')).join('\n');
-  const e = v => v.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const html = `<table border="1" cellspacing="0" cellpadding="3"><tr>${cab.map(c => `<th>${e(c)}</th>`).join('')}</tr>${lin.map(r => `<tr>${r.map(c => `<td>${e(c)}</td>`).join('')}</tr>`).join('')}</table>`;
-  try {
-    if (window.ClipboardItem && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([tsv], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
-    else await navigator.clipboard.writeText(tsv);
-  } catch {
-    const t = document.createElement('textarea'); t.value = tsv; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
+// Copia a lista que está na tela como texto pronto para e-mail
+async function copiarLista(l, R, titulo) {
+  const rev = m => m.rev_ant != null && String(m.rev_ant) !== String(m.rev ?? '') ? `rev ${m.rev_ant} → ${m.rev}` : `rev ${m.rev ?? '–'}`;
+  const linhas = l.map(m => `- ${m.doc_no} — ${pt(m.nome)} (${rev(m)}${m.data_rev ? `, ${R.br(R.d(m.data_rev))}` : ''})${m.status ? ` [${m.status}]` : ''}`);
+  const txt = `Prezados,\n\nSegue a lista dos procedimentos ${titulo} — ${l.length} documento${l.length === 1 ? '' : 's'}:\n\n${linhas.join('\n')}\n\nAtenciosamente,\nIMT Oscar Barbosa\n${((C.cfg() || {}).embarcacao || {}).nome || 'Stim Star Brasil'}`;
+  try { await navigator.clipboard.writeText(txt); }
+  catch {
+    const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
     const ok = document.execCommand('copy'); t.remove(); if (!ok) return C.toast('Não consegui copiar neste navegador');
   }
-  C.toast(`${l.length} documentos copiados — cole na outra aba (Ctrl+V / Cmd+V)`);
+  C.toast(`Texto com ${l.length} documentos copiado — cole no e-mail`);
 }
