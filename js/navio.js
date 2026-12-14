@@ -3,7 +3,7 @@ let C = null;
 const V = { filtro: 'resumo', busca: '' };
 export function initNavio(ctx) { C = ctx; }
 
-export const nomeCurto = s => String(s || '').split(/\s+\/\s+|\s*\|\|\s*/)[0].trim();
+export const nomeCurto = s => String(s || '').split(/\s+\/{1,2}\s+|\s*\|\|\s*/)[0].trim();
 
 function dataISO(v, XLSX) {
   if (v == null || v === '') return null;
@@ -95,7 +95,7 @@ export function montarResumo(todos, mudancas, emb, hojeISO) {
   return { ini, fim, atualizados: [...atu.values()].sort((x, y) => (x.item).localeCompare(y.item, 'pt', { numeric: true })), meses, vencidos };
 }
 export function textoEmail(rs, navio, importadoEm) {
-  const lin = i => `- ${nomeCurto(i.item)}${i.emissor ? ` (${i.emissor})` : ''}${i.numero && i.numero !== 'S/N' ? `, nº ${i.numero}` : ''}`;
+  const lin = i => `- ${nomeCurto(i.item)}${i.emissor ? ` (${i.emissor})` : ''}`;
   const sec = (t, l, f) => `${t} (${l.length}):\n${l.length ? l.map(f).join('\n') : '- Nenhum.'}`;
   const partes = [`Prezados,`, `Segue a situação dos certificados da embarcação ${navio}${importadoEm ? `, conforme o sistema em ${importadoEm}` : ''}.`];
   let n = 1;
