@@ -54,15 +54,16 @@ export async function telaCapa(arg) {
 }
 // cada tripulante numa folha A4: se a lista for maior que a página, a capa encolhe até caber
 function caberNaPagina() {
-  const mm = 96 / 25.4, alturaA4 = 297 * mm - 2;
+  const mm = 96 / 25.4, alturaA4 = 258 * mm;   // área útil da folha com a margem que o Safari/Chrome põem
   document.querySelectorAll('.capa').forEach(c => {
-    c.style.zoom = ''; c.style.minHeight = '';
+    c.style.zoom = ''; c.style.minHeight = '0'; c.style.width = '194mm'; c.style.padding = '6mm 8mm';   // mede como vai sair na folha
     let z = 1;
     for (let k = 0; k < 4; k++) {
       const h = c.scrollHeight * z;   // altura do conteúdo já com o zoom
       if (h <= alturaA4) break;
-      z = Math.max(0.5, z * alturaA4 / h - 0.005); c.style.zoom = z; c.style.minHeight = Math.floor(297 / z - 2) + 'mm';
+      z = Math.max(0.45, z * alturaA4 / h - 0.005); c.style.zoom = z;
     }
+    c.style.minHeight = ''; c.style.width = ''; c.style.padding = '';
   });
   // imagens (QR) que terminam de carregar depois mudam a altura: mede de novo
   document.querySelectorAll('.capa img').forEach(i => { if (!i.complete) i.addEventListener('load', () => setTimeout(caberNaPagina, 50), { once: true }); });

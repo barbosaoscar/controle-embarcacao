@@ -194,7 +194,7 @@ a.tp{text-decoration:none;color:inherit;display:block}.tp-mais{font-size:10px;co
 .cg{background:#C6EFCE;color:#006100}.ca{background:#FFEB9C;color:#9C5700}.cv{background:#FFC7CE;color:#9C0006}
 .capa-obs{border:1.5px solid #111;border-top:0;padding:6px 8px;font-size:11px;white-space:pre-line}
 @media print{
-  @page{size:A4;margin:0}
+  @page{size:A4;margin:8mm}
   .capas{background:#fff;padding:0}
   .capa{margin:0;box-shadow:none;page-break-after:always;break-after:page}
   .capa:last-child{page-break-after:auto;break-after:auto}
@@ -318,4 +318,6 @@ label.ft:has(> input[type=file])::after{content:none}}
   html.shell,html.shell body{height:auto!important;overflow:visible!important;position:static!important}
   html.shell #app{position:static!important;inset:auto!important;height:auto!important;overflow:visible!important;padding:0!important}
   .capas{display:block!important;height:auto!important;overflow:visible!important}
+  /* Safari põe margem própria: a capa usa a largura disponível, sem altura fixa (senão sobra uma folha em branco) */
+  .capa{width:194mm!important;min-height:0!important;height:auto!important;padding:6mm 8mm!important;overflow:hidden}
 }
