@@ -23,6 +23,7 @@ import * as RC from './recebimentos.js';
 import * as DS from './distancia.js';
 import { initArrastar } from './arrastar.js';
 import * as INAT from './inatividade.js';
+import * as MT from './mensais.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -37,6 +38,7 @@ queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
 queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg, embarque: () => { const h = R.hoje(); return [...escalaLista()].reverse().find(e => e.inicio <= h) || null; } }));
+queueMicrotask(() => MT.initMensais({ sb, R, esc, toast, app: $app, escalaLista: () => escalaLista(), recarregar: () => carregarBase() }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, embarque: () => { const h = R.hoje(); return [...escalaLista()].reverse().find(e => e.inicio <= h) || null; }, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
 queueMicrotask(() => DS.initDistancia({ sb, R, esc, toast, app: $app }));
 initArrastar(toast);
@@ -108,6 +110,7 @@ async function carregarBase() {
     S.feitoEm = Object.fromEntries((feitos.data || []).filter(f => f.feito_em).map(f => [f.rotina_id + '@' + f.data_ref, f.feito_em]));
     S.turmaDe = Object.fromEntries((feitos.data || []).filter(f => f.turma).map(f => [f.rotina_id + '@' + f.data_ref, f.turma]));
     S.dadosDe = Object.fromEntries((feitos.data || []).filter(f => f.dados).map(f => [f.rotina_id + '@' + f.data_ref, f.dados]));
+    S.ultimoMensal = {}; (feitos.data || []).forEach(f => { if (f.feito_em && (!S.ultimoMensal[f.rotina_id] || f.feito_em > S.ultimoMensal[f.rotina_id])) S.ultimoMensal[f.rotina_id] = f.feito_em; });
   } else if (S.papel === 'bordo') {   // só o que as listas da DUV precisam (escala e padrões dos portos)
     const [cfg, emb] = await Promise.all([sb.from('config').select('*'), sb.from('embarques').select('*').order('inicio')]);
     S.cfg = Object.fromEntries((cfg.data || []).map(r => [r.chave, r.valor]));
@@ -197,9 +200,9 @@ async function rotear(manter = false) {
     return telaBordo();
   }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia', 'mensais-turma'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) $app.scrollTo(0, 0);
-  const telas = { inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
+  const telas = { 'mensais-turma': MT.telaMensaisTurma, inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
   await (telas[r] || telaInicio)();
   if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
   else { const ir = (location.hash.slice(1) || '').split('/')[2]; if (ir) document.getElementById('sec-' + ir)?.scrollIntoView(); }   // ex.: #tripulante/x/pes
@@ -354,7 +357,12 @@ async function marcar(o, el) {
 function linhaRotina(o, h) {
   const late = !o.feito && o.data < h;
   const quando = o.feito && S.feitoEm?.[o.chave] ? (S.turmaDe?.[o.chave] === 'A' ? 'feito pela Turma A em ' : 'realizado em ') + R.br(R.d(S.feitoEm[o.chave]), false) : R.iso(o.data) === R.iso(h) ? 'hoje' : (late ? 'atrasada · ' : '') + R.SEMANA[o.data.getDay()] + ' ' + R.br(o.data, false);
-  const extra = [o.feito && o.bote && S.dadosDe?.[o.chave] ? (S.dadosDe[o.chave].agua ? '🚤 bote na água' : 'bote não desceu') : '', o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
+  let sugestao = '';
+  if (o.mensal && !o.feito && S.ultimoMensal?.[o.id]) {
+    const u = R.d(S.ultimoMensal[o.id]), alvo = new Date(u.getFullYear(), u.getMonth() + 1, Math.min(u.getDate(), 28));
+    if (alvo <= o.data) sugestao = `último ${R.br(u, false)} → fazer ~${R.br(alvo, false)}`;
+  }
+  const extra = [sugestao, o.feito && o.bote && S.dadosDe?.[o.chave] ? (S.dadosDe[o.chave].agua ? '🚤 bote na água' : 'bote não desceu') : '', o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
   const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.mensal && !o.turmaA ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
@@ -590,7 +598,7 @@ function telaRotinas() {
   ${Object.entries(grupos).map(([g, os]) => {
     const [nome, mes] = g.split('|');
     const turmaA = mes && S.feitos.has('turmaA-bram@' + mes);
-    const btn = mes ? `<button class="link" style="font-size:11px;padding:0" data-turmaa="${mes}">${turmaA ? 'Desfazer Turma A' : 'Este mês é da Turma A'}</button>` : '';
+    const btn = mes ? `<span style="display:flex;gap:12px">${/^Formulários mensais/.test(nome) ? '<a class="link" style="font-size:11px;padding:0" href="#mensais-turma">📥 da outra turma</a>' : ''}<button class="link" style="font-size:11px;padding:0" data-turmaa="${mes}">${turmaA ? 'Desfazer Turma A' : 'Este mês é da Turma A'}</button></span>` : '';
     return `<div class="cap" style="display:flex;justify-content:space-between;align-items:center"><span>${esc(nome.toUpperCase())}</span>${btn}</div><div class="card" style="margin-top:0">${os.map(o => linhaRotina(o, h)).join('')}</div>`;
   }).join('')}
   <div class="cap">PRÓXIMAS DATAS DAS PERIÓDICAS</div><div class="card" style="margin-top:0">${R.ROTINAS.filter(r => r.tipo === 'periodica').map(r => { const dt = R.proximaDe(r); return `<div class="item"><div class="tx"><div class="a">${esc(r.titulo)}</div><div class="b ${dt < h ? 'late-t' : ''}">feita ${R.br(ultimaFeita(r))} · próxima ${R.SEMANA[dt.getDay()]} ${R.br(dt)}</div></div><button class="link" data-altper="${r.id}">alterar</button></div>`; }).join('')}</div>
@@ -1328,7 +1336,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '131 · 14/12';
+const VERSAO_APP = '132 · 14/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

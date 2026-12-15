@@ -75,6 +75,7 @@ export const ROTINAS = [
   { id: 'planilha-procedimentos', titulo: 'Importar planilha da empresa: procedimentos', tipo: 'inicio', grupo: 'Início do embarque', rota: 'manuais' },
   { id: 'limpeza-tanques', titulo: 'Conferir certificado de limpeza dos tanques (semestral) e programar', tipo: 'inicio', grupo: 'Início do embarque', rota: 'navio' },
   { id: 'recebimentos', titulo: 'Recebimentos do embarque: enviar a DTM e a planilha de pedidos', tipo: 'inicio', grupo: 'Início do embarque', rota: 'recebimentos' },
+  { id: 'mensais-outra-turma', titulo: 'Enviar os formulários mensais feitos pela outra turma', tipo: 'inicio', grupo: 'Início do embarque', rota: 'mensais-turma' },
   { id: 'helm', titulo: 'Dar baixa itens HELM', tipo: 'inicio', grupo: 'Início do embarque' },
   { id: 'tbt-anterior', titulo: 'TBT novos procedimentos da turma anterior', tipo: 'inicio', grupo: 'Início do embarque' },
   { id: '2043', titulo: 'Avaliação de Saúde CZA e TAA', codigo: '2043', tipo: 'inicio', grupo: 'Início do embarque' },
