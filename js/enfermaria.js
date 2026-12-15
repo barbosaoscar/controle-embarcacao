@@ -84,13 +84,13 @@ export function chegou(p, lotes, caixa) {
 }
 
 // linhas: inventário; nomes: {codigo:{produto,bloqueado}}; caixas: {codigo:n}; pedidos: req_pedidos recentes; desemb: Date
-export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], recebidos = [], equiv = {}, desemb, hoje }) {
+export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], recebidos = [], equiv = {}, novo = {}, desemb, hoje }) {
   const limite = isoD(fimDoMes(desemb.getFullYear(), desemb.getMonth() + 3));
   const g = new Map();
   for (const l of linhas) {
     if (!l.codigo) continue;
     const k = `${l.secao}|${l.ordem}`;
-    const it = g.get(k) || g.set(k, { chave: k, secao: l.secao, ordem: l.ordem, ident: l.ident, codigo: l.codigo, produto: l.produto, min: +l.qmin || 0, prot: +l.qprot || 0, total: 0, vence: 0, lotes: [] }).get(k);
+    const it = g.get(k) || g.set(k, { chave: k, secao: l.secao, ordem: l.ordem, ident: l.ident, codigo: novo[l.codigo] || l.codigo, codigoInv: l.codigo, produto: l.produto, min: +l.qmin || 0, prot: +l.qprot || 0, total: 0, vence: 0, lotes: [] }).get(k);
     it.total += +l.qtd || 0;
     it.lotes.push({ qtd: +l.qtd || 0, venc: l.venc, lote: l.lote });
     if (l.venc && l.venc <= limite) it.vence += +l.qtd || 0;
@@ -102,13 +102,13 @@ export function calcular(linhas, { nomes = {}, caixas = {}, pedidos = [], recebi
     const caixa = caixas[it.codigo] || caixaPeloNome(fl.produto);
     const falta = Math.max(0, it.prot - efetivo);
     // códigos do mesmo remédio: o do inventário + os que o Oscar confirmou como equivalentes
-    const cods = new Set([it.codigo, ...Object.entries(equiv).filter(([, k]) => k === it.chave).map(([c]) => c)]);
+    const cods = new Set([it.codigo, it.codigoInv, ...Object.entries(equiv).filter(([, k]) => k === it.chave).map(([c]) => c)]);
     const ped = pedidos.filter(p => cods.has(p.codigo)).sort((a, b) => (b.data_envio || '').localeCompare(a.data_envio || ''))
       .map(p => {
         const dias = p.data_envio ? Math.round((new Date(hojeIso) - new Date(p.data_envio)) / 864e5) : null;
         const rec = p.data_envio && recebidos.filter(r => r.codigo === p.codigo && r.data >= p.data_envio).sort((a, b) => a.data.localeCompare(b.data))[0];
         if (rec) return { ...p, dias, chegou: true, fonte: 'dtm', prova: `DTM ${rec.numero || '?'} de ${rec.data.split('-').reverse().join('/')} · ${String(rec.quant ?? '').replace('.', ',')} ${rec.unid || ''}`.trim() };
-        return { ...p, dias, ...(p.codigo === it.codigo ? chegou(p, it.lotes, caixa) : { chegou: false, esperado: null }) };
+        return { ...p, dias, ...(p.codigo === it.codigo || p.codigo === it.codigoInv ? chegou(p, it.lotes, caixa) : { chegou: false, esperado: null }) };
       });
     let tipo = null, motivo = '';
     if (efetivo < it.min) { tipo = 'obrig'; motivo = it.total < it.min ? 'abaixo do mínimo' : 'vence e fica abaixo do mínimo'; }
@@ -151,13 +151,14 @@ async function carregar() {
   const { sb, R } = C;
   const [{ data: inv }, { data: cfgs }, { data: dtms }] = await Promise.all([
     sb.from('enf_inventario').select('*').order('id').limit(2000),
-    sb.from('config').select('chave,valor').in('chave', ['enf_inv_import', 'enf_req_import', 'enf_caixas', 'enf_equiv', 'enf_equiv_nao']),
+    sb.from('config').select('chave,valor').in('chave', ['enf_inv_import', 'enf_req_import', 'enf_caixas', 'enf_equiv', 'enf_equiv_nao', 'enf_cod_novo']),
     sb.from('dtm').select('id,numero,data').order('data', { ascending: false }).limit(30),
   ]);
   const cfg = Object.fromEntries((cfgs || []).map(c => [c.chave, c.valor]));
   const equiv = cfg.enf_equiv || {}, nao = new Set(cfg.enf_equiv_nao || []);
   const linhas = inv || [];
-  const codigos = [...new Set(linhas.map(l => l.codigo).filter(Boolean))];
+  const novo = cfg.enf_cod_novo || {};
+  const codigos = [...new Set(linhas.map(l => l.codigo).filter(Boolean).flatMap(c => novo[c] ? [c, novo[c]] : [c]))];
   const todos = [...new Set([...codigos, ...Object.keys(equiv)])];
   const tres = R.iso(R.addMeses(R.hoje(), -3)), seis = R.iso(R.addMeses(R.hoje(), -6));
   const dtmRec = (dtms || []).filter(x => x.data >= seis), porDtm = Object.fromEntries(dtmRec.map(x => [x.id, x]));
@@ -170,7 +171,7 @@ async function carregar() {
   const recebidos = (dit || []).map(i => ({ ...i, data: porDtm[i.dtm_id]?.data, numero: porDtm[i.dtm_id]?.numero }));
   const atual = C.ocorrencias?.().atual;
   const desemb = atual ? new Date(atual.fim) : R.hoje();
-  const r = calcular(linhas, { nomes: Object.fromEntries((fl || []).map(f => [f.codigo, f])), caixas: cfg.enf_caixas || {}, pedidos: ped || [], recebidos, equiv, desemb, hoje: R.hoje() });
+  const r = calcular(linhas, { nomes: Object.fromEntries((fl || []).map(f => [f.codigo, f])), caixas: cfg.enf_caixas || {}, pedidos: ped || [], recebidos, equiv, novo, desemb, hoje: R.hoje() });
   // códigos pedidos/recebidos nos últimos 6 meses que não estão no inventário mas parecem ser um remédio dele
   const cand = new Map();
   [...(ped6 || []).map(p => ({ codigo: p.codigo, nome: p.item })), ...recebidos.map(x => ({ codigo: x.codigo, nome: x.descricao }))]
@@ -258,7 +259,7 @@ function pedido(corpo, d) {
       <button class="ck ${marcados.has(i.chave) ? 'on' : ''}" data-mk="${esc(i.chave)}" style="flex:none">${marcados.has(i.chave) ? '✓' : ''}</button>
       <div class="tx" style="min-width:0"><div class="a">${esc(i.ident)} · ${esc(curto(i.produto))}</div>
         <div class="b">tem ${i.total}${i.vence ? ` (vencem ${i.vence})` : ''} · mín ${i.min} · prot ${i.prot} → faltam <b>${i.falta}</b></div>
-        <div class="b">Fluig <b>${esc(i.codigo)}</b> · cx c/ ${i.caixa} <button class="link" data-cx="${esc(i.codigo)}" style="font-size:12px;padding:0 4px">alterar</button></div>
+        <div class="b">Fluig <b>${esc(i.codigo)}</b>${i.codigoInv !== i.codigo ? ` <span class="muted">(no inventário ${esc(i.codigoInv)})</span>` : ''} <button class="link" data-cn="${esc(i.codigoInv)}" style="font-size:12px;padding:0 4px">trocar código</button> · cx c/ ${i.caixa} <button class="link" data-cx="${esc(i.codigo)}" style="font-size:12px;padding:0 4px">alterar</button></div>
         ${i.pedidos.map(p => `<div class="b" style="color:${p.chegou ? 'var(--navy)' : 'var(--red2)'}">🔁 pedido há ${p.dias} dias (${brD(p.data_envio)}${p.quantidade ? ' · ' + esc(p.quantidade) : ''}${p.solicitacao ? ' · sol. ' + esc(p.solicitacao) : ''}${p.codigo !== i.codigo ? ' · cód. ' + esc(p.codigo) : ''})<br>${p.fonte === 'dtm' ? `✅ chegou: ${esc(p.prova)}` : p.chegou ? `✅ parece que já chegou: ${esc(p.prova)}` : p.esperado ? `⏳ não está em nenhuma DTM e não achei lote novo que bata com ${p.esperado} — pode estar a caminho` : '⏳ não está em nenhuma DTM enviada — pode estar a caminho'}</div>`).join('')}
       </div>
       <div style="flex:none;text-align:center"><input type="number" inputmode="numeric" min="0" data-q="${esc(i.chave)}" value="${cx}" style="width:58px;text-align:center"><div class="muted" style="font-size:11px">caixas</div></div></div>`;
@@ -271,6 +272,14 @@ function pedido(corpo, d) {
   const y = () => C.app.scrollTop;
   corpo.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { const k = b.dataset.mk; marcados.has(k) ? marcados.delete(k) : marcados.add(k); const s = y(); telaEnfermaria().then(() => C.app.scrollTo(0, s)); });
   corpo.querySelectorAll('[data-q]').forEach(inp => inp.onchange = () => { qtdManual[inp.dataset.q] = Math.max(0, Math.round(+inp.value || 0)); });
+  corpo.querySelectorAll('[data-cn]').forEach(b => b.onclick = async () => {
+    const inv = b.dataset.cn, atual = (d.cfg.enf_cod_novo || {})[inv] || inv;
+    const v = prompt(`Código Fluig novo para o item do inventário ${inv} (vazio volta para o do inventário):`, atual); if (v === null) return;
+    const c = v.trim(); if (c && !/^\d\d\.\d{6}$/.test(c)) return toast('Use o formato 10.123456');
+    const novo = { ...(d.cfg.enf_cod_novo || {}) }; if (!c || c === inv) delete novo[inv]; else novo[inv] = c;
+    const r = await sb.from('config').upsert({ chave: 'enf_cod_novo', valor: novo }); if (r.error) return toast(r.error.message);
+    const s = y(); telaEnfermaria().then(() => C.app.scrollTo(0, s));
+  });
   corpo.querySelectorAll('[data-cx]').forEach(b => b.onclick = async () => {
     const cod = b.dataset.cx, it = d.itens.find(i => i.codigo === cod);
     const v = prompt(`Quantas unidades (comprimidos, envelopes…) vêm em 1 caixa/unidade de compra do Fluig ${cod}?\n${it?.fluigNome || ''}`, String(it?.caixa || 1));
