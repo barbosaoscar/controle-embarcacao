@@ -25,6 +25,7 @@ import { initArrastar } from './arrastar.js';
 import * as INAT from './inatividade.js';
 import * as MT from './mensais.js';
 import * as UL from './ultimas.js';
+import * as NR from './nr12.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -39,6 +40,7 @@ queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
 queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg, embarque: () => { const h = R.hoje(); return [...escalaLista()].reverse().find(e => e.inicio <= h) || null; } }));
+queueMicrotask(() => NR.initNr12({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg, escalaLista: () => escalaLista(), feito: k => S.feitos.has(k), recarregar: () => carregarBase() }));
 queueMicrotask(() => UL.initUltimas({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => MT.initMensais({ sb, R, esc, toast, app: $app, escalaLista: () => escalaLista(), recarregar: () => carregarBase() }));
 queueMicrotask(() => NV.initNavio({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, embarque: () => { const h = R.hoje(); return [...escalaLista()].reverse().find(e => e.inicio <= h) || null; }, recarregarCfg: async () => { const { data } = await sb.from('config').select('*'); S.cfg = Object.fromEntries((data || []).map(r => [r.chave, r.valor])); } }));
@@ -202,9 +204,9 @@ async function rotear(manter = false) {
     return telaBordo();
   }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia', 'mensais-turma', 'ultimas'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia', 'mensais-turma', 'ultimas', 'nr12'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) $app.scrollTo(0, 0);
-  const telas = { ultimas: UL.telaUltimas, 'mensais-turma': MT.telaMensaisTurma, inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
+  const telas = { nr12: NR.telaNr12, ultimas: UL.telaUltimas, 'mensais-turma': MT.telaMensaisTurma, inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
   await (telas[r] || telaInicio)();
   if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
   else { const ir = (location.hash.slice(1) || '').split('/')[2]; if (ir) document.getElementById('sec-' + ir)?.scrollIntoView(); }   // ex.: #tripulante/x/pes
@@ -1338,7 +1340,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '133 · 15/12';
+const VERSAO_APP = '134 · 15/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

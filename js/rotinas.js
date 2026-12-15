@@ -89,6 +89,7 @@ export const ROTINAS = [
   { id: '1791', titulo: 'Peação e Elevação de Carga', codigo: '1791', tipo: 'sexta', semanas: [1, 2, 3, 4], form: true },
   { id: 'pragas', titulo: 'Controle de Pragas e Vetores', tipo: 'sexta', semanas: [1, 3] },
   { id: 'bodi', titulo: 'Atualizar o BODI', tipo: 'sexta', semanas: [1, 2, 3, 4], link: 'bodi' },
+  { id: 'helm-sexta', titulo: 'Dar baixa itens HELM', tipo: 'sexta', semanas: [1, 2, 3, 4, 5] },
   { id: 'descarte', titulo: 'Solicitar descarte de resíduos no Fluig', tipo: 'sexta', semanas: [2] },
   { id: 'pratos-extras', titulo: 'Pratos extras', tipo: 'sexta', semanas: [2] },
   { id: 'gsstb', titulo: 'GSSTB', tipo: 'sexta', semanas: [3] },
@@ -103,6 +104,7 @@ export const ROTINAS = [
   { id: 'balanco', titulo: 'Balanço Hídrico (Drive) – até dia 03', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
   { id: 'ibama', titulo: 'IBAMA (Drive) – até dia 03', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
   { id: 'odm', titulo: 'Controle Mensal ODM (Unisea)', tipo: 'dia_mes', dia: 1, grupo: 'Fechamento do mês' },
+  { id: 'nr12', titulo: 'Gestão de NR-12 (formulário Petrobras) – até dia 05', tipo: 'dia_mes', dia: 1, ate: 5, grupo: 'Fechamento do mês', rota: 'nr12' },
   // Formulários mensais (BRAM): o dia em que foi realizado fica guardado (vai para o formulário e a passagem de serviço)
   { id: 'bram-epi', titulo: 'Formulário mensal – Inspeção Mensal de EPI', tipo: 'mensal_bram' },
   { id: 'bram-cabo-guindaste', titulo: 'Formulário mensal – Cabo de Aço do Guindaste (1274)', codigo: '1274', tipo: 'mensal_bram' },
@@ -153,7 +155,10 @@ export function ocorrencias(e) {
       case 'rancho1': { const q = addDias(e.inicio, -7); push(r, q, { lembreteVespera: true }); break; }
       case 'rancho2': if (sextas[1]) push(r, sextas[1], { lembreteVespera: true, hora: '16h' }); break;
       case 'dia_mes':
-        for (let x = new Date(e.inicio); x <= e.fim; x = addDias(x, 1)) if (x.getDate() === r.dia) push(r, new Date(x));
+        if (r.ate) {   // janela (ex.: dia 1 a 5): aparece no 1º dia da janela que cair no embarque
+          const vistos = new Set();
+          for (let x = new Date(e.inicio); x <= e.fim; x = addDias(x, 1)) { const k = x.getFullYear() * 12 + x.getMonth(); if (x.getDate() >= r.dia && x.getDate() <= r.ate && !vistos.has(k)) { vistos.add(k); push(r, new Date(x)); } }
+        } else for (let x = new Date(e.inicio); x <= e.fim; x = addDias(x, 1)) if (x.getDate() === r.dia) push(r, new Date(x));
         break;
       case 'mensal_bram': {
         // uma vez por mês-calendário tocado pelo embarque; prazo: fim do mês ou desembarque
