@@ -372,7 +372,7 @@ function linhaRotina(o, h) {
   }
   const extra = [sugestao, o.feito && o.bote && S.dadosDe?.[o.chave] ? (S.dadosDe[o.chave].agua ? '🚤 bote na água' : 'bote não desceu') : '', o.codigo, o.periodica ? (o.meses === 1 ? 'mensal' : o.meses === 12 ? 'anual' : `a cada ${o.meses} meses`) : '', o.mensal ? 'mensal ' + o.mensal : '', o.semana ? 'semana ' + o.semana : '', o.hora ? 'até ' + o.hora : ''].filter(Boolean).join(' · ');
   if (o.turmaA) return `<div class="item done"><span class="chk on" style="background:#8A95A3;border-color:#8A95A3;font-size:10px">A</span><div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b">feito pela Turma A · ${esc(o.mensal || '')}</div></div></div>`;
-  const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.mensal && !o.turmaA ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.link === 'bodi' && S.cfg.bodi_link ? `<a class="link" href="${esc(S.cfg.bodi_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
+  const link = o.periodica || (o.mensal && o.feito) ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.mensal && !o.turmaA ? `<button class="link" data-altdata="${esc(o.chave)}">alterar</button>` : o.link && S.cfg[o.link + '_link'] ? `<a class="link" href="${esc(S.cfg[o.link + '_link'])}" target="_blank" rel="noopener">Abrir ↗</a>` : o.rota ? `<a class="link" href="#${esc(o.rota)}">Abrir ›</a>` : '';
   return `<div class="item ${o.feito ? 'done' : ''}"><button class="chk ${o.feito ? 'on' : late ? 'late' : ''}" data-k="${esc(o.chave)}" aria-label="Marcar feito">${o.feito ? '✓' : ''}</button>
     <div class="tx"><div class="a">${esc(o.titulo)}</div><div class="b ${late ? 'late-t' : ''}">${esc(quando)}${extra ? ' · ' + esc(extra) : ''}</div></div>${link}</div>`;
 }
@@ -1214,6 +1214,7 @@ async function telaAjustes() {
   <div class="card pad"><div class="muted" style="margin-bottom:10px">Funciona com o app instalado na Tela de Início (Safari → Compartilhar → Adicionar à Tela de Início) e aberto por esse ícone.</div><button class="btn full" id="push">Ativar notificações</button></div>
   <div class="cap">BODI</div>
   <div class="card"><div class="form"><label>Link do BODI (planilha)</label><input id="bodi" value="${esc(cfg.bodi_link || '')}" placeholder="https://docs.google.com/..."><button class="btn" id="sbodi">Salvar link</button></div></div>
+  <div class="card"><div class="form"><label>Link da pasta do POB (Drive)</label><input id="pobl" value="${esc(cfg.pob_link || '')}" placeholder="https://drive.google.com/..."><button class="btn" id="spob">Salvar</button></div></div>
   <div class="cap">MNC DA SEMANA (1791) · SEMANAS 1 A 4</div>
   <div class="card"><div class="form">${[0, 1, 2, 3].map(i => `<input class="mnc" value="${esc((cfg.mnc_rotacao || [])[i] || '')}" placeholder="Semana ${i + 1}">`).join('')}<button class="btn" id="smnc">Salvar</button></div></div>
   <div class="cap">AJUSTAR UM EMBARQUE (ATRASO, ADIANTAMENTO, DOBRA)</div>
@@ -1245,6 +1246,7 @@ async function telaAjustes() {
   const salvarCfg = async (chave, valor) => { const { error } = await sb.from('config').upsert({ chave, valor, atualizado_em: new Date().toISOString() }); if (error) return toast(error.message); S.cfg[chave] = valor; toast('Salvo'); };
   document.getElementById('spg').onclick = () => salvarCfg('pragas_cert', Object.fromEntries([...$app.querySelectorAll('.pg')].map(i => [i.dataset.k, i.value.trim()])));
   document.getElementById('sbodi').onclick = () => salvarCfg('bodi_link', document.getElementById('bodi').value.trim());
+  document.getElementById('spob').onclick = () => salvarCfg('pob_link', document.getElementById('pobl').value.trim());
   document.getElementById('smnc').onclick = () => salvarCfg('mnc_rotacao', [...$app.querySelectorAll('.mnc')].map(i => i.value.trim()));
   document.getElementById('semb').onclick = async () => {
     const inicio = document.getElementById('ei').value, fim = document.getElementById('ef').value;
@@ -1351,7 +1353,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '136 · 15/12';
+const VERSAO_APP = '137 · 15/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');
