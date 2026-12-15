@@ -117,7 +117,6 @@ export const ROTINAS = [
   // Final do embarque (véspera do desembarque)
   { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque', rota: 'passagem' },
   { id: 'tbt-embarque', titulo: 'TBT dos procedimentos atualizados no embarque', tipo: 'segunda_fim', grupo: 'Final do embarque', rota: 'manuais' },   // segunda-feira da semana do desembarque
-  { id: 'controle-cert-navio', titulo: 'Gerar e imprimir o Controle de Certificados (índice da pasta)', tipo: 'fim', grupo: 'Final do embarque', rota: 'navio' },
   { id: 'pratos-coz', titulo: 'Lançar pratos extras – cozinheiros', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-reemb', titulo: 'Lançar pratos extras para reembolso', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'email-procedimentos', titulo: 'E-mail dos procedimentos revisados no embarque', tipo: 'fim', grupo: 'Final do embarque', rota: 'encerrar' },
@@ -127,7 +126,7 @@ export const ROTINAS = [
   { id: 'lvs-cozinha', titulo: 'LVs da cozinha', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'grb-final', titulo: 'Lançar últimos descartes no GRB', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'certificate', titulo: 'Módulo Certificate (datas das visitas)', tipo: 'fim', grupo: 'Final do embarque' },
-  { id: 'indice-cert', titulo: 'Imprimir índice da pasta de certificados', tipo: 'fim', grupo: 'Final do embarque' },
+  { id: 'indice-cert', titulo: 'Gerar e imprimir o Índice da Pasta de Certificados', tipo: 'fim', grupo: 'Final do embarque', rota: 'navio' },
   { id: 'ibama-final', titulo: 'Atualizar planilhas IBAMA', tipo: 'fim', grupo: 'Final do embarque' },
   // Algum dia do embarque
   { id: 'bbs', titulo: 'BBS – monitorar', tipo: 'algum' },
