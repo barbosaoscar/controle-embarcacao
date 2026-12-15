@@ -26,6 +26,8 @@ import * as INAT from './inatividade.js';
 import * as MT from './mensais.js';
 import * as UL from './ultimas.js';
 import * as NR from './nr12.js';
+import * as CZ from './cozinha.js';
+import * as BB from './bbs.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -40,6 +42,8 @@ queueMicrotask(() => PZ.initPasta({ sb, R, esc, toast, app: $app, S }));
 queueMicrotask(() => CP.initCapa({ R, esc, S, carregarCert, app: $app, toast, coberto: substituido, qr: async ids => { const m = await PZ.linksDe(ids); const o = {}; for (const id of ids) o[id] = await PZ.qrSvg(PZ.urlPasta(m[id]), 3); return o; } }));
 queueMicrotask(() => TC.initTripCerts({ sb, R, esc, toast, S, carregarCert, email: () => S.email, redesenhar: () => rotear() }));
 queueMicrotask(() => MN.initManuais({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg, embarque: () => { const h = R.hoje(); return [...escalaLista()].reverse().find(e => e.inicio <= h) || null; } }));
+queueMicrotask(() => CZ.initCozinha({ sb, R, esc, toast, app: $app, escalaLista: () => escalaLista(), feito: k => S.feitos.has(k) }));
+queueMicrotask(() => BB.initBbs({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => NR.initNr12({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg, escalaLista: () => escalaLista(), feito: k => S.feitos.has(k), recarregar: () => carregarBase() }));
 queueMicrotask(() => UL.initUltimas({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, recarregarCfg }));
 queueMicrotask(() => MT.initMensais({ sb, R, esc, toast, app: $app, escalaLista: () => escalaLista(), recarregar: () => carregarBase() }));
@@ -204,9 +208,9 @@ async function rotear(manter = false) {
     return telaBordo();
   }
   const r = rota || 'inicio';
-  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia', 'mensais-turma', 'ultimas', 'nr12'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
+  desenharNav(['servico', 'ata', 'relatorio'].includes(r) ? 'servicos' : ['mare', 'previsao'].includes(r) ? 'tempo' : ['navio', 'manuais', 'noticias', 'contrato', 'salvatagem', 'cir', 'passagem', 'fluig', 'enfermaria', 'recebimentos', 'distancia', 'mensais-turma', 'ultimas', 'nr12', 'cozinha', 'rancho', 'bbs'].includes(r) ? 'mais' : r === 'capa' ? 'certificados' : r);
   if (!manter) $app.scrollTo(0, 0);
-  const telas = { nr12: NR.telaNr12, ultimas: UL.telaUltimas, 'mensais-turma': MT.telaMensaisTurma, inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
+  const telas = { cozinha: CZ.telaCozinha, rancho: CZ.telaRancho, bbs: BB.telaBbs, nr12: NR.telaNr12, ultimas: UL.telaUltimas, 'mensais-turma': MT.telaMensaisTurma, inicio: telaInicio, tempo: telaTempo, mare: () => T.telaMare(arg), previsao: () => T.telaPrevisao(arg), servicos: SV.telaServicos, servico: () => SV.telaServico(arg), ata: SV.telaAta, relatorio: SV.telaRelatorio, escala: telaEscala, formularios: telaFormularios, certificados: telaCertificados, mais: telaMais, tripulantes: telaTripulantes, tripulante: () => telaTripulante(arg), planilha: telaPlanilha, vencendo: telaVencendo, faltando: telaFaltando, rotinas: telaRotinas, ajustes: telaAjustes, navio: NV.telaNavio, tripform: () => telaTripForm(arg), encerrar: () => EN.telaEncerrar({ sb, R, esc, toast, app: $app, cfg: () => S.cfg, lista: escalaLista, recarregarCfg }), capa: () => CP.telaCapa(arg), manuais: MN.telaManuais, listas: () => LS.telaListas(), noticias: NT.telaNoticias, contrato: CT.telaContrato, salvatagem: SG.telaSalvatagem, cir: CI.telaCir, passagem: PS.telaPassagem, fluig: FL.telaFluig, enfermaria: ENF.telaEnfermaria, recebimentos: RC.telaRecebimentos, distancia: DS.telaDistancia };
   await (telas[r] || telaInicio)();
   if (manter) $app.scrollTo(0, y0);   // marcou algo: continua de onde estava
   else { const ir = (location.hash.slice(1) || '').split('/')[2]; if (ir) document.getElementById('sec-' + ir)?.scrollIntoView(); }   // ex.: #tripulante/x/pes
@@ -570,6 +574,13 @@ async function telaInicio() {
   <div class="sec"><h2>Próximos</h2><a class="link" href="#rotinas">Ver todas</a></div>
   <div class="card">${proximos.length ? proximos.map(o => linhaRotina(o, h)).join('') : '<div class="vazio">Nada nos próximos dias.</div>'}</div>
   <div style="height:16px"></div></div>`;
+  // rancho: aviso bem visível de 2 dias antes até ser marcado
+  const ranchos = occ.filter(o => (o.id === 'rancho1' || o.id === 'rancho2') && !o.feito && o.data <= R.addDias(h, 2));
+  if (ranchos.length) $app.querySelector('header.hdr')?.insertAdjacentHTML('afterend', ranchos.map(o => {
+    const d = Math.round((o.data - h) / 864e5), q = d < 0 ? `ATRASADO (${R.br(o.data, false)})` : d === 0 ? `HOJE${o.hora ? ' até ' + o.hora : ''}` : d === 1 ? 'AMANHÃ' : `em ${d} dias (${R.br(o.data, false)})`;
+    return `<div style="margin:12px 14px 0;padding:14px 16px;border-radius:14px;background:${d <= 0 ? '#C62828' : '#E65100'};color:#fff;display:flex;gap:12px;align-items:center"><div style="font-size:28px">🍽️</div><div style="flex:1"><div style="font-weight:800;font-size:16px">${esc(o.titulo)}</div><div style="opacity:.9">${q}</div></div><button class="btn sm" data-ok-rancho="${esc(o.chave)}" style="background:#fff;color:#C62828">Feito</button></div>`;
+  }).join(''));
+  $app.querySelectorAll('[data-ok-rancho]').forEach(b => b.onclick = async () => { const o = occ.find(x => x.chave === b.dataset.okRancho); if (o) { await marcar(o); telaInicio(); } });
   document.getElementById('cal').onclick = () => { S.calAberto = !S.calAberto; document.getElementById('pend').classList.toggle('hidden'); };
   ligarChecks(occ);
   SV.resumoHoje(R).then(r => { const el = document.getElementById('serv-hoje-b'); if (el) el.textContent = r.total ? `${r.feitos} de ${r.total} concluído(s)${r.andamento ? ' · ' + r.andamento + ' em andamento' : ''}` : 'Dia ainda não aberto · toque para abrir'; }).catch(() => { });
@@ -1146,10 +1157,10 @@ function telaMais() {
   const T = (ic, nm, href, tag = '', cls = '') => `<a class="tile ${href ? '' : 'soon'}" ${href ? `href="${href}"` : ''} data-soon="${href ? '' : nm}">${tag ? `<span class="tag ${cls}">${tag}</span>` : ''}<span class="ic">${ic}</span><span class="nm">${nm}</span></a>`;
   const g = (t, items) => `<div class="cap">${t}</div><div class="grid4">${items.join('')}</div>`;
   $app.innerHTML = `<div class="wrap"><header class="hdr"><div class="row"><img class="logo" src="${LOGO_APP}" alt=""><div><div class="t1">Todas as funções</div><div class="t2">${esc(S.email || '')}</div></div></div></header>
-  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('⏱️', 'Última vez', '#ultimas'), T('📝', 'Formulários', '#formularios'), T('📓', 'Passagem de serviço', '#passagem'), T('🛒', 'Lista de compras · Caça Fluig', '#fluig'), T('📦', 'Recebimentos do embarque (DTM)', '#recebimentos'), T('🩺', 'Enfermaria · pedido de medicamentos', '#enfermaria'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
+  ${g('ROTINA DE BORDO', [T('📋', 'Rotinas do embarque', '#rotinas', pend ? pend + ' pend.' : '', 'r'), T('🛠️', 'Serviços de bordo', '#servicos'), T('📅', 'Escala', '#escala'), T('⏱️', 'Última vez', '#ultimas'), T('👁️', 'BBS', '#bbs'), T('📝', 'Formulários', '#formularios'), T('📓', 'Passagem de serviço', '#passagem'), T('🛒', 'Lista de compras · Caça Fluig', '#fluig'), T('📦', 'Recebimentos do embarque (DTM)', '#recebimentos'), T('🩺', 'Enfermaria · pedido de medicamentos', '#enfermaria'), T('📸', 'Relatório fotográfico'), T('🚨', 'Drills')])}
   ${g('TRIPULAÇÃO', [T('👥', 'Tripulantes', '#tripulantes'), T('🎓', 'Certificados da tripulação', '#certificados'), T('🦺', 'Entrega de EPI')])}
   ${g('NAVIO', [T('📜', 'Certificados do barco', '#navio'), T('🛟', 'Segurança e Salvatagem', '#salvatagem'), T('📚', 'Publicações e cartas'), T('🔄', 'Revisões de procedimentos', '#manuais'), T('📰', 'Notícias offshore', '#noticias'), T('📑', 'Contrato', '#contrato')])}
-  ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Rancho'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra', '#distancia')])}
+  ${g('LOGÍSTICA E MEIO AMBIENTE', [T('🍽️', 'Cozinha', '#cozinha'), T('💧', 'RDP · água e diesel'), T('♻️', 'Lixo · MRM e GRB'), T('🌤️', 'Tempo e maré', '#tempo'), T('📍', 'Distância até terra', '#distancia')])}
   ${g('EMBARQUE', [T('🗂️', 'Histórico de embarques'), T('🏁', 'Encerrar embarque', '#encerrar'), T('🚢', 'Trocar de barco'), T('⚙️', 'Ajustes', '#ajustes')])}
   ${g('MEUS DOCUMENTOS', [T('🏅', 'Meus certificados', '#tripulante/oscar-barbosa-dos-santos-neto'), T('⚓', 'CIR · Embarques e Anexo 1-S', '#cir'), T('🧭', 'DP · dias e logbook'), T('🪪', 'Documentos pessoais', '#tripulante/oscar-barbosa-dos-santos-neto/pes')])}
   <div class="muted" style="text-align:center;padding:14px">Versão do app: ${VERSAO_APP}</div>
@@ -1340,7 +1351,7 @@ async function ativarPush() {
 
 // ---------- início ----------
 // muda a cada publicação: confira em Mais (rodapé) se o celular já pegou a versão nova
-const VERSAO_APP = '134 · 15/12';
+const VERSAO_APP = '135 · 15/12';
 // pasta.html?t=<código>: página só da pasta pessoal (sem manifesto, para o atalho do iPhone abrir nela)
 const PAGINA_PASTA = /\/pasta\.html$/.test(location.pathname);
 const tokenPasta = () => new URLSearchParams(location.search).get('t') || decodeURIComponent((location.hash.match(/^#meu\/(.+)/) || [])[1] || '');

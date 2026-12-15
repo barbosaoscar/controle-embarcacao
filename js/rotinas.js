@@ -131,7 +131,7 @@ export const ROTINAS = [
   { id: 'indice-cert', titulo: 'Gerar e imprimir o Índice da Pasta de Certificados', tipo: 'fim', grupo: 'Final do embarque', rota: 'navio' },
   { id: 'ibama-final', titulo: 'Atualizar planilhas IBAMA', tipo: 'fim', grupo: 'Final do embarque' },
   // Algum dia do embarque
-  { id: 'bbs', titulo: 'BBS – monitorar', tipo: 'algum' },
+  { id: 'bbs', titulo: 'BBS – monitorar', tipo: 'algum', rota: 'bbs' },
   { id: 'epis', titulo: 'Planilha de EPIs fornecidos', tipo: 'algum' },
   { id: 'enfermaria', titulo: 'Enfermaria (conferência + Fluig)', tipo: 'algum' },
   { id: 'manut-mnc', titulo: 'Verificar manutenções para os MNC', tipo: 'algum' },

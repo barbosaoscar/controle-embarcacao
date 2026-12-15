@@ -32,10 +32,14 @@ if (!tarde) {
     msgs.push({ title: deHoje.length ? `${deHoje.length} rotina(s) hoje` : 'Rotinas atrasadas', body: (nomes ? nomes : '') + (atrasadas.length ? `${nomes ? ' · ' : ''}${atrasadas.length} atrasada(s)` : '') });
   }
   if (deHoje.some(o => o.form)) msgs.push({ title: 'Formulários de sexta prontos', body: 'Abra a aba Formulários para baixar os PDFs.' });
-  for (const o of amanha) msgs.push({ title: 'Amanhã: ' + o.titulo, body: o.id === 'rancho2' ? 'Limite às 16h.' : 'Não esqueça de preparar o pedido.' });
-} else {
-  const r2 = deHoje.find(o => o.id === 'rancho2');
-  if (r2) msgs.push({ title: 'Complemento de rancho', body: 'Hoje até as 16h.' });
+  for (const o of amanha.filter(o => !o.id.startsWith('rancho'))) msgs.push({ title: 'Amanhã: ' + o.titulo, body: 'Não esqueça.' });
+}
+// rancho: insiste de 2 dias antes até ser marcado (manhã e tarde), fica fixo na tela
+for (const o of occ.filter(o => o.id === 'rancho1' || o.id === 'rancho2')) {
+  const d = Math.round((o.data - h) / 864e5);
+  if (d > 2) continue;
+  const quando = d < 0 ? `ATRASADO desde ${R.br(o.data, false)}` : d === 0 ? (o.id === 'rancho2' ? 'HOJE até as 16h' : 'HOJE') : d === 1 ? `AMANHÃ${o.id === 'rancho2' ? ' (até 16h)' : ''}` : `em 2 dias (${R.br(o.data, false)})`;
+  msgs.push({ title: `🍽️ ${o.titulo}`, body: `${quando} — marque como feito no app para parar o aviso.`, tag: 'rancho-' + o.id, fixo: true, url: './#inicio' });
 }
 if (!msgs.length) { console.log('sem lembretes'); process.exit(0); }
 
