@@ -1,6 +1,6 @@
 // Revisões de procedimentos (Unisea): importa o resumo de manuais da empresa e mostra o que foi revisado desde a última importação.
 let C = null;
-const V = { aba: 'novas', busca: '', so: false };
+const V = { aba: 'emb', busca: '', so: false };
 export function initManuais(ctx) { C = ctx; }
 
 // Formulários que o app gera (ou vai gerar): acompanhados por padrão para avisar quando o modelo mudar.
@@ -91,6 +91,7 @@ export async function telaManuais() {
   const emb = C.embarque?.(), iniEmb = emb ? R.iso(emb.inicio) : null, hojeISO = R.iso(h);
   const noEmb = iniEmb ? lista.filter(m => m.data_rev && m.data_rev >= iniEmb && m.data_rev <= hojeISO).sort((a, b) => b.data_rev.localeCompare(a.data_rev)) : [];
   const b = V.busca.toLowerCase();
+  if (V.aba === 'emb' && !iniEmb) V.aba = 'novas';
   let ver = V.aba === 'novas' ? novas : V.aba === 'emb' ? noEmb : V.aba === '30' ? recentes : V.aba === 'acomp' ? acomp : lista;
   if (V.so && V.aba !== 'acomp') ver = ver.filter(m => m.acompanhar);
   if (b) ver = ver.filter(m => `${m.nome} ${m.doc_no} ${m.tipo || ''}`.toLowerCase().includes(b));
@@ -110,7 +111,7 @@ export async function telaManuais() {
   <div style="padding:8px 14px;display:flex;gap:10px;align-items:center"><input id="mn-busca" placeholder="Buscar por nome ou número" value="${esc(V.busca)}" style="flex:1;height:40px;border:1px solid #D5DAE0;border-radius:10px;padding:0 12px">
     ${V.aba !== 'acomp' ? `<label style="font-size:13px;display:flex;gap:5px;align-items:center;white-space:nowrap"><input type="checkbox" id="mn-so" ${V.so ? 'checked' : ''} style="width:auto;height:auto"> só ★</label>` : ''}</div>
   ${total ? `<div style="padding:0 14px 8px"><button class="btn ghost sm" id="mn-copiar" style="width:100%">📋 Copiar esta lista (${total}) para e-mail</button></div>` : ''}
-  ${V.aba === 'emb' ? `<div class="muted" style="padding:0 16px 8px">Revisados de ${R.br(emb.inicio)} até hoje (data da revisão no sistema).</div>` : ''}
+  ${V.aba === 'emb' ? `<div class="muted" style="padding:0 16px 8px">Revisados de ${R.br(emb.inicio)} até hoje (data da revisão no sistema).</div>${total ? `<div style="padding:0 14px 8px"><button class="btn sm" id="mn-tbt" style="width:100%">📝 Copiar texto do TBT (procedimentos do embarque)</button></div>` : ''}` : ''}
   <div class="card">${ver.map(linha).join('') || `<div class="vazio">${!imp ? 'Importe o resumo de manuais exportado do sistema da empresa.' : V.aba === 'novas' && imp.primeira ? 'A primeira importação é a referência. Na próxima, aparece aqui tudo o que for revisado.' : 'Nada por aqui.'}</div>`}</div>
   ${total > 150 ? `<div class="muted" style="padding:8px 16px">Mostrando 150 de ${total}. Use a busca para achar os outros.</div>` : ''}
   <div class="muted" style="padding:8px 16px">Toque na ★ para acompanhar um documento. Os formulários que o app preenche já vêm marcados.</div>
@@ -125,6 +126,8 @@ export async function telaManuais() {
   const cp = document.getElementById('mn-copiar');
   const titulos = { emb: `revisados durante o embarque (${R.br(emb?.inicio || h)} a ${R.br(h)})`, novas: 'revisados na última atualização do sistema', '30': 'revisados nos últimos 30 dias', acomp: 'que acompanho', todos: 'da empresa' };
   if (cp) cp.onclick = () => copiarLista(todosVer, R, titulos[V.aba] || '');
+  const bt = document.getElementById('mn-tbt');
+  if (bt) bt.onclick = () => copiarTexto(textoTBT(todosVer, R, emb, h), 'Texto do TBT copiado — cole no sistema de TBT');
   const bs = document.getElementById('mn-busca');
   bs.oninput = () => { V.busca = bs.value; clearTimeout(V.t); V.t = setTimeout(() => telaManuais().then(() => { const e = document.getElementById('mn-busca'); e.focus(); e.setSelectionRange(e.value.length, e.value.length); }), 350); };
   document.getElementById('mn-arq').onchange = async ev => {
@@ -135,6 +138,26 @@ export async function telaManuais() {
   };
 }
 
+function textoTBT(l, R, emb, h) {
+  const rev = m => m.rev_ant != null && String(m.rev_ant) !== String(m.rev ?? '') ? `rev ${m.rev_ant} → ${m.rev}` : `rev ${m.rev ?? '–'}`;
+  return `TBT – Procedimentos atualizados durante o embarque (${R.br(emb.inicio)} a ${R.br(h)})
+
+Objetivo: divulgar à tripulação os procedimentos revisados no sistema durante o embarque, para leitura e aplicação a bordo.
+
+Procedimentos revisados (${l.length}):
+${l.map(m => `- ${m.doc_no} — ${pt(m.nome)} (${rev(m)}${m.data_rev ? `, ${R.br(R.d(m.data_rev))}` : ''})`).join('\n')}
+
+Pontos abordados:
+- Principais mudanças de cada procedimento e onde consultá-los (sistema / pasta de bordo).
+- Cada tripulante deve ler os procedimentos da sua função e tirar dúvidas com o oficial responsável.
+
+Responsável: IMT Oscar Barbosa`;
+}
+async function copiarTexto(txt, msg) {
+  try { await navigator.clipboard.writeText(txt); }
+  catch { const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); if (!ok) return C.toast('Não consegui copiar neste navegador'); }
+  C.toast(msg);
+}
 // Copia a lista que está na tela como texto pronto para e-mail
 async function copiarLista(l, R, titulo) {
   const rev = m => m.rev_ant != null && String(m.rev_ant) !== String(m.rev ?? '') ? `rev ${m.rev_ant} → ${m.rev}` : `rev ${m.rev ?? '–'}`;

@@ -91,7 +91,7 @@ export const ROTINAS = [
   { id: 'descarte', titulo: 'Solicitar descarte de resíduos no Fluig', tipo: 'sexta', semanas: [2] },
   { id: 'pratos-extras', titulo: 'Pratos extras', tipo: 'sexta', semanas: [2] },
   { id: 'gsstb', titulo: 'GSSTB', tipo: 'sexta', semanas: [3] },
-  { id: 'email-cert', titulo: 'E-mail com certificados a vencer', tipo: 'segunda_fim', rota: 'encerrar' },   // segunda-feira da semana do desembarque
+  { id: 'email-cert', titulo: 'E-mail com certificados a vencer', tipo: 'segunda_fim', rota: 'navio' },   // segunda-feira da semana do desembarque
   { id: '2071-2', titulo: 'Recebimento de Produtos (2º rancho)', codigo: '2071', tipo: 'sexta', semanas: [3] },
   // Rancho
   { id: 'rancho1', titulo: '1º pedido de rancho', tipo: 'rancho1' },
@@ -115,7 +115,8 @@ export const ROTINAS = [
   { id: 'treino-bote', titulo: 'Treinamento mensal do bote de resgate', tipo: 'mensal_bram', grupo: 'Treinamentos mensais', bote: true },
   // Final do embarque (véspera do desembarque)
   { id: 'passagem', titulo: 'Passagem de serviço', tipo: 'fim', grupo: 'Final do embarque', rota: 'passagem' },
-  { id: 'tbt-embarque', titulo: 'TBT novos procedimentos do embarque', tipo: 'fim', grupo: 'Final do embarque' },
+  { id: 'tbt-embarque', titulo: 'TBT dos procedimentos atualizados no embarque', tipo: 'segunda_fim', grupo: 'Final do embarque', rota: 'manuais' },   // segunda-feira da semana do desembarque
+  { id: 'controle-cert-navio', titulo: 'Gerar e imprimir o Controle de Certificados (índice da pasta)', tipo: 'fim', grupo: 'Final do embarque', rota: 'navio' },
   { id: 'pratos-coz', titulo: 'Lançar pratos extras – cozinheiros', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'pratos-reemb', titulo: 'Lançar pratos extras para reembolso', tipo: 'fim', grupo: 'Final do embarque' },
   { id: 'email-procedimentos', titulo: 'E-mail dos procedimentos revisados no embarque', tipo: 'fim', grupo: 'Final do embarque', rota: 'encerrar' },
