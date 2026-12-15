@@ -47,8 +47,25 @@ export async function telaCapa(arg) {
     <button class="btn sm" id="imprimir">Imprimir / Salvar PDF</button></div>
     <div class="capas">${lista.map(t => htmlCapa(t)).join('')}</div>`;
   // QR da pasta pessoal no canto de cada capa
-  if (C.qr) C.qr(lista.map(t => t.id)).then(m => { document.querySelector('.capas').innerHTML = lista.map(t => htmlCapa(t, m[t.id])).join(''); }).catch(() => {});
-  document.getElementById('imprimir').onclick = () => window.print();
+  if (C.qr) C.qr(lista.map(t => t.id)).then(m => { document.querySelector('.capas').innerHTML = lista.map(t => htmlCapa(t, m[t.id])).join(''); caberNaPagina(); }).catch(() => {});
+  caberNaPagina(); setTimeout(caberNaPagina, 600);
+  window.onbeforeprint = caberNaPagina;
+  document.getElementById('imprimir').onclick = () => { caberNaPagina(); window.print(); };
+}
+// cada tripulante numa folha A4: se a lista for maior que a página, a capa encolhe até caber
+function caberNaPagina() {
+  const mm = 96 / 25.4, alturaA4 = 297 * mm - 2;
+  document.querySelectorAll('.capa').forEach(c => {
+    c.style.zoom = ''; c.style.minHeight = '';
+    let z = 1;
+    for (let k = 0; k < 4; k++) {
+      const h = c.scrollHeight * z;   // altura do conteúdo já com o zoom
+      if (h <= alturaA4) break;
+      z = Math.max(0.5, z * alturaA4 / h - 0.005); c.style.zoom = z; c.style.minHeight = Math.floor(297 / z - 2) + 'mm';
+    }
+  });
+  // imagens (QR) que terminam de carregar depois mudam a altura: mede de novo
+  document.querySelectorAll('.capa img').forEach(i => { if (!i.complete) i.addEventListener('load', () => setTimeout(caberNaPagina, 50), { once: true }); });
 }
 
 // ---------- Planilha geral no modelo da empresa ----------
